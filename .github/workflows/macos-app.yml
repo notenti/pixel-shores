@@ -8,7 +8,13 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Apple silicon runners are sometimes short on capacity, so also try an Intel one;
+    # build.sh makes a universal app on either
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Build Pixel Shores.app
@@ -23,5 +29,5 @@ jobs:
         run: cd dist && ditto -c -k --keepParent "Pixel Shores.app" "Pixel-Shores.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: Pixel-Shores-app
+          name: Pixel-Shores-app-${{ matrix.os }}
           path: dist/Pixel-Shores.zip
