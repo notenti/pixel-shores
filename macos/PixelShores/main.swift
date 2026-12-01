@@ -46,8 +46,8 @@ struct Settings {
     static var fps: Int { get { d.object(forKey: "fps") as? Int ?? 10 } set { d.set(newValue, forKey: "fps") } }
     static var hud: Bool { get { d.bool(forKey: "hud") } set { d.set(newValue, forKey: "hud") } }
     static var fastForward: Bool { get { d.bool(forKey: "fastForward") } set { d.set(newValue, forKey: "fastForward") } }
-    static var whales: Bool { get { d.object(forKey: "whales") as? Bool ?? true } set { d.set(newValue, forKey: "whales") } }
-    static var fireworks: Bool { get { d.object(forKey: "fireworks") as? Bool ?? true } set { d.set(newValue, forKey: "fireworks") } }
+
+    static func effectiveFPS(lowPower: Bool) -> Int { lowPower ? min(fps, 6) : fps }
 
     static func query(lowPower: Bool) -> String {
         var q = URLComponents()
@@ -56,22 +56,32 @@ struct Settings {
             URLQueryItem(name: "seed", value: seed),
             URLQueryItem(name: "weather", value: weather),
             URLQueryItem(name: "scale", value: String(scale)),
-            URLQueryItem(name: "fps", value: String(lowPower ? min(fps, 6) : fps)),
+            URLQueryItem(name: "fps", value: String(effectiveFPS(lowPower: lowPower))),
             URLQueryItem(name: "hud", value: hud ? "1" : "0"),
             URLQueryItem(name: "speed", value: fastForward ? "720" : "1"),
-            URLQueryItem(name: "whales", value: whales ? "1" : "0"),
-            URLQueryItem(name: "fireworks", value: fireworks ? "1" : "0"),
         ]
         return q.percentEncodedQuery ?? ""
+    }
+
+    /// Every setting, for the running page to apply in place (see pixelShoresSet in live.html).
+    /// The page rebuilds its scene only when the coast, place, weather or pixel size changed.
+    static func liveScript(lowPower: Bool) -> String {
+        let s: [String: Any] = [
+            "coast": coast, "seed": seed, "weather": weather, "scale": scale,
+            "hud": hud, "fps": effectiveFPS(lowPower: lowPower), "speed": fastForward ? 720 : 1,
+        ]
+        let json = (try? JSONSerialization.data(withJSONObject: s)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        return "window.pixelShoresSet && window.pixelShoresSet(\(json))"
     }
 }
 
 // MARK: - Wallpaper window
 
 @MainActor
-final class WallpaperWindow: NSWindow {
+final class WallpaperWindow: NSWindow, WKNavigationDelegate {
     let webView: WKWebView
     let screenID: CGDirectDisplayID
+    private var query = ""
 
     init(screen: NSScreen) {
         screenID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
@@ -92,6 +102,7 @@ final class WallpaperWindow: NSWindow {
         webView.autoresizingMask = [.width, .height]
         webView.setValue(false, forKey: "drawsBackground")
         contentView = webView
+        webView.navigationDelegate = self
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -100,9 +111,27 @@ final class WallpaperWindow: NSWindow {
     override var canBecomeMain: Bool { false }
 
     func load(query: String) {
+        self.query = query
         guard let dir = Bundle.main.resourceURL?.appendingPathComponent("web", isDirectory: true),
               let url = URL(string: dir.appendingPathComponent("live.html").absoluteString + "?" + query) else { return }
         webView.loadFileURL(url, allowingReadAccessTo: dir)
+    }
+
+    /// If the system ends the page's web process (memory pressure, a crash), the window would stay black.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        NSLog("Pixel Shores: web process for display %u ended, reloading", screenID)
+        load(query: query)
+    }
+
+    /// Follow a display that moved or changed resolution without replacing the page.
+    func fit(to screen: NSScreen) {
+        if frame != screen.frame { setFrame(screen.frame, display: true) }
+    }
+
+    /// Change settings in the running page. The query is kept for when the page has to load again.
+    func apply(query: String, script: String) {
+        self.query = query
+        webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
     func setPaused(_ paused: Bool) {
@@ -118,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var userPaused = false
     private var screensAsleep = false
+    private var pendingScreenCheck: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -151,7 +181,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var lowPower: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
 
     private func rebuildWindows() {
-        windows.forEach { $0.orderOut(nil); $0.close() }
+        for w in windows {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: w)
+            w.orderOut(nil)
+            w.close()
+        }
         windows = NSScreen.screens.map { screen in
             let w = WallpaperWindow(screen: screen)
             NotificationCenter.default.addObserver(self, selector: #selector(occlusionChanged(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: w)
@@ -161,9 +195,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func reload() {
-        let q = Settings.query(lowPower: lowPower)
-        windows.forEach { $0.load(query: q) }
+    /// Send the settings to the running pages. Reloading a page would leave the desktop black while
+    /// its scene is built again, so the page applies them in place and keeps showing the old picture meanwhile.
+    private func applySettings() {
+        let q = Settings.query(lowPower: lowPower), js = Settings.liveScript(lowPower: lowPower)
+        windows.forEach { $0.apply(query: q, script: js) }
     }
 
     private func updatePause() {
@@ -173,8 +209,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func screensChanged() { rebuildWindows() }
-    @objc private func powerChanged() { DispatchQueue.main.async { self.reload() } }
+    private static func displayID(_ screen: NSScreen) -> CGDirectDisplayID {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    /// AppKit posts didChangeScreenParameters for much more than a display being added or removed:
+    /// HDR headroom changes on XDR displays (brightness, ambient light, waking up), Dock changes and so on,
+    /// often dozens of times in a row. Rebuilding on each one replaced every page and left the desktop
+    /// black while the scene was built again, so wait for them to settle and only rebuild when the set of
+    /// displays changed. A display that only moved or changed resolution keeps its page.
+    @objc private func screensChanged() {
+        pendingScreenCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.applyScreenChange() }
+        pendingScreenCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
+    }
+
+    private func applyScreenChange() {
+        let screens = NSScreen.screens
+        let ids = screens.map(Self.displayID)
+        guard ids == windows.map(\.screenID) else {
+            NSLog("Pixel Shores: displays changed, rebuilding %d wallpaper window(s)", screens.count)
+            rebuildWindows()
+            return
+        }
+        NSLog("Pixel Shores: screen parameters changed, same displays, keeping the pages")
+        for (w, screen) in zip(windows, screens) { w.fit(to: screen) }
+    }
+    @objc private func powerChanged() { DispatchQueue.main.async { self.applySettings() } }
     @objc private func displaysSlept() { screensAsleep = true; updatePause() }
     @objc private func displaysWoke() { screensAsleep = false; updatePause() }
     @objc private func spaceChanged() { updatePause() }
@@ -184,7 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let title = NSMenuItem(title: "Pixel Shores", action: nil, keyEquivalent: "")
+        let title = NSMenuItem(title: "Pixel Shores \(Self.version)", action: nil, keyEquivalent: "")
         title.isEnabled = false
         menu.addItem(title)
         menu.addItem(.separator())
@@ -215,14 +277,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(submenu("Frame rate", rates))
 
         menu.addItem(.separator())
-        menu.addItem(item("Whales", #selector(toggleWhales(_:)), nil, Settings.whales))
-        menu.addItem(item("Weekend fireworks", #selector(toggleFireworks(_:)), nil, Settings.fireworks))
         menu.addItem(item("Show time and weather", #selector(toggleHUD(_:)), nil, Settings.hud))
         menu.addItem(item("Play a day in 2 minutes", #selector(toggleFastForward(_:)), nil, Settings.fastForward))
         menu.addItem(item(userPaused ? "Resume" : "Pause", #selector(togglePause(_:)), nil, false))
         menu.addItem(.separator())
         menu.addItem(item("Open at Login", #selector(toggleLogin(_:)), nil, SMAppService.mainApp.status == .enabled))
         menu.addItem(.separator())
+        menu.addItem(item("About Pixel Shores", #selector(showAbout(_:)), nil, false))
         menu.addItem(NSMenuItem(title: "Quit Pixel Shores", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
@@ -239,6 +300,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return i
     }
 
+    private static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    }
+
     private static func todaySeed() -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
         let year: Int = c.year ?? 2026
@@ -247,18 +312,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return String(year * 10000 + month * 100 + day)
     }
 
-    @objc private func pickCoast(_ s: NSMenuItem) { Settings.coast = s.representedObject as? String ?? "auto"; reload() }
-    @objc private func pickDaily(_ s: NSMenuItem) { Settings.seed = "daily"; reload() }
-    @objc private func keepPlace(_ s: NSMenuItem) { if Settings.seed == "daily" { Settings.seed = Self.todaySeed() }; reload() }
-    @objc private func shuffle(_ s: NSMenuItem) { Settings.seed = String(Int.random(in: 1...999_999)); reload() }
-    @objc private func pickWeather(_ s: NSMenuItem) { Settings.weather = s.representedObject as? String ?? "auto"; reload() }
-    @objc private func pickScale(_ s: NSMenuItem) { Settings.scale = s.representedObject as? Int ?? 4; reload() }
-    @objc private func pickFPS(_ s: NSMenuItem) { Settings.fps = s.representedObject as? Int ?? 10; reload() }
-    @objc private func toggleWhales(_ s: NSMenuItem) { Settings.whales.toggle(); reload() }
-    @objc private func toggleFireworks(_ s: NSMenuItem) { Settings.fireworks.toggle(); reload() }
-    @objc private func toggleHUD(_ s: NSMenuItem) { Settings.hud.toggle(); reload() }
-    @objc private func toggleFastForward(_ s: NSMenuItem) { Settings.fastForward.toggle(); reload() }
+    @objc private func pickCoast(_ s: NSMenuItem) { Settings.coast = s.representedObject as? String ?? "auto"; applySettings() }
+    @objc private func pickDaily(_ s: NSMenuItem) { Settings.seed = "daily"; applySettings() }
+    @objc private func keepPlace(_ s: NSMenuItem) { if Settings.seed == "daily" { Settings.seed = Self.todaySeed() }; applySettings() }
+    @objc private func shuffle(_ s: NSMenuItem) { Settings.seed = String(Int.random(in: 1...999_999)); applySettings() }
+    @objc private func pickWeather(_ s: NSMenuItem) { Settings.weather = s.representedObject as? String ?? "auto"; applySettings() }
+    @objc private func pickScale(_ s: NSMenuItem) { Settings.scale = s.representedObject as? Int ?? 4; applySettings() }
+    @objc private func pickFPS(_ s: NSMenuItem) { Settings.fps = s.representedObject as? Int ?? 10; applySettings() }
+    @objc private func toggleHUD(_ s: NSMenuItem) { Settings.hud.toggle(); applySettings() }
+    @objc private func toggleFastForward(_ s: NSMenuItem) { Settings.fastForward.toggle(); applySettings() }
     @objc private func togglePause(_ s: NSMenuItem) { userPaused.toggle(); updatePause() }
+    @objc private func showAbout(_ s: NSMenuItem) {
+        // a menu bar app isn't active, so bring it forward or the panel opens behind other windows
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: NSAttributedString(string: "Living pixel-art coastlines for your desktop.\ngithub.com/notenti/pixel-shores"),
+        ])
+    }
     @objc private func toggleLogin(_ s: NSMenuItem) {
         do {
             if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }

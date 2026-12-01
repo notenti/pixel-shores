@@ -50,7 +50,7 @@ Click the water-waves icon in the menu bar to choose:
 | **Weather** | suits the coast, or pin clear, clouds, morning fog, overcast, showers or storm |
 | **Pixel size** | chunky, standard or fine |
 | **Frame rate** | 6, 10 or 15 frames per second |
-| **Extras** | whales, weekend fireworks, a time-and-weather overlay, and "Play a day in 2 minutes" |
+| **Extras** | a time-and-weather overlay, and "Play a day in 2 minutes" |
 | **Pause**, **Open at Login**, **Quit** | |
 
 ### Performance
@@ -167,5 +167,6 @@ Or use `--size WxH` for any other screen.
 | `render.js`, `make_dynamic.py` | still and dynamic wallpapers at exact resolutions |
 | `timelapse.js` | a day of the live wallpaper as MP4 |
 | `index.html` | the browser playground |
+| `test-live.html` | a test bench for the live wallpaper: the Mac app's settings as buttons, with how long each change takes and any stutter |
 | `docs/` | the images and videos in this README |
 | `wallpapers/` | six sample dynamic wallpapers |

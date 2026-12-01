@@ -46,25 +46,56 @@ const E = window.PixelShores, L = window.PixelShoresLive;
 const canvas = document.getElementById("c"), ctx = canvas.getContext("2d"), hud = document.getElementById("hud");
 hud.hidden = !(cfg.hud || cfg.speed > 1);
 
-const startReal = Date.now();
-// the clock the scene follows: real time, or fast-forwarded from now when speed > 1
-const clock = () => new Date(startReal + (Date.now() - startReal) * cfg.speed);
-let live = null, img = null, buf = null, W = 0, H = 0, builtFor = "", prepared = "";
+// the clock the scene follows: real time, or fast-forwarded from clockBase when speed > 1
+let clockReal = Date.now(), clockBase = clockReal;
+const clock = () => new Date(clockBase + (Date.now() - clockReal) * cfg.speed);
+let live = null, liveOpts = null, img = null, buf = null, W = 0, H = 0, builtFor = "", prepared = "";
 
-function setup(){
-  const dpr = window.devicePixelRatio || 1, sw = Math.round(innerWidth * dpr), sh = Math.round(innerHeight * dpr), k = cfg.scale;
-  W = Math.ceil(sw / k); H = Math.ceil(sh / k);
-  const now = clock(), day = L.dayKey(now);
-  const seed = cfg.seed === "daily" ? day : parseInt(cfg.seed, 10) || 1;
-  const key = [W, H, seed, cfg.coast].join(":");
-  if (key === builtFor) return;
-  builtFor = key;
-  canvas.width = W; canvas.height = H;
+// what the canvas should show now: its size in art pixels and which place
+function target(){
+  const dpr = window.devicePixelRatio || 1, k = cfg.scale;
+  const W = Math.ceil(Math.round(innerWidth * dpr) / k), H = Math.ceil(Math.round(innerHeight * dpr) / k);
+  const seed = cfg.seed === "daily" ? L.dayKey(clock()) : parseInt(cfg.seed, 10) || 1;
+  return { W, H, k, dpr, seed, key: [W, H, seed, cfg.coast, cfg.weather, cfg.whales].join(":") };
+}
+function make(t){
+  // createLive reads opts.fireworks every frame, so pixelShoresSet can change it in place
+  const opts = { seed: t.seed, biome: cfg.coast, W: t.W, H: t.H, weather: cfg.weather, sunrise: cfg.sunrise, sunset: cfg.sunset, whales: cfg.whales, fireworks: cfg.fireworks };
+  return { ...t, opts, live: L.createLive(E, opts) };
+}
+function install(n){
+  builtFor = n.key; W = n.W; H = n.H; live = n.live; liveOpts = n.opts; prepared = "";
+  // resizing a canvas clears it, so only do it when the size really changes
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
   // whole-number scale, centred; any overflow is cropped by the window edge
-  const cssW = W * k / dpr, cssH = H * k / dpr;
+  const cssW = W * n.k / n.dpr, cssH = H * n.k / n.dpr;
   Object.assign(canvas.style, { width: cssW + "px", height: cssH + "px", left: Math.floor((innerWidth - cssW) / 2) + "px", top: Math.floor((innerHeight - cssH) / 2) + "px" });
-  live = L.createLive(E, { seed, biome: cfg.coast, W, H, weather: cfg.weather, sunrise: cfg.sunrise, sunset: cfg.sunset, whales: cfg.whales, fireworks: cfg.fireworks });
   img = ctx.createImageData(W, H); buf = new Uint32Array(img.data.buffer);
+}
+
+// The first scene is built in one go, since there is nothing to show yet.
+function setup(){ const t = target(); if (t.key !== builtFor) { pending = null; install(make(t)); } }
+
+// A new place, size or weather is built in the background, a slice at a time between frames,
+// while the old scene keeps animating. When it is ready it replaces the old one in the same task
+// that draws its first frame, so nothing blank or half-built ever reaches the screen.
+let pending = null;
+const BUILD_SLICE_MS = 12;
+function rebuild(){
+  const t = target();
+  if (t.key === builtFor) { pending = null; return; }
+  if (pending && pending.key === t.key) return;
+  pending = make(t);
+  if (!live) { install(pending); pending = null; return; }
+  setTimeout(buildStep, 0);
+}
+function buildStep(){
+  const p = pending;
+  if (!p) return;
+  if (!p.live.warm(clock(), BUILD_SLICE_MS, cfg.hour ?? undefined)) { setTimeout(buildStep, 0); return; }
+  pending = null;
+  install(p);
+  render(performance.now());
 }
 
 const pad = n => String(Math.floor(n)).padStart(2, "0");
@@ -72,21 +103,45 @@ const fmt = h => `${pad(h)}:${pad((h % 1) * 60)}`;
 let last = 0, tAnim = 0, lastReal = performance.now(), dayShown = -1, paused = false;
 // the macOS app calls this when the desktop is hidden, the screen is locked or the displays sleep
 window.pixelShoresPause = p => { paused = !!p; lastReal = performance.now(); };
+// the macOS app calls this to change settings without reloading the page:
+// { coast, seed, weather, whales, scale, hud, fps, speed, fireworks }. Anything left out stays as it is.
+// Coast, seed, weather, whales and scale need a new scene, which is built in the background (see rebuild).
+window.pixelShoresSet = s => {
+  let newScene = false;
+  for (const k of ["coast", "seed", "weather"]) if (k in s && String(s[k]) !== cfg[k]) { cfg[k] = String(s[k]); newScene = true; }
+  if ("whales" in s && !!s.whales !== cfg.whales) { cfg.whales = !!s.whales; newScene = true; }
+  if ("scale" in s) { const k = Math.max(1, Math.round(+s.scale || 4)); if (k !== cfg.scale) { cfg.scale = k; newScene = true; } }
+  if ("fps" in s) cfg.fps = Math.min(30, Math.max(1, +s.fps || 10));
+  if ("fireworks" in s) { cfg.fireworks = !!s.fireworks; for (const o of [liveOpts, pending && pending.opts]) if (o) o.fireworks = cfg.fireworks; }
+  if ("speed" in s) {
+    const speed = Math.max(1, +s.speed || 1);
+    if (speed !== cfg.speed) {
+      // fast-forward carries on from the scene's current time; back at normal speed, rejoin the real clock
+      clockBase = speed > 1 ? clock().getTime() : Date.now(); clockReal = Date.now(); cfg.speed = speed;
+    }
+  }
+  if ("hud" in s) cfg.hud = !!s.hud;
+  hud.hidden = !(cfg.hud || cfg.speed > 1);
+  if (newScene) rebuild();
+};
 const idle = window.requestIdleCallback ? (f => requestIdleCallback(f, { timeout: 4000 })) : (f => setTimeout(f, 300));
 function tick(now){
   requestAnimationFrame(tick);
   if (paused || document.hidden || now - last < 1000 / cfg.fps) return;
+  render(now);
+}
+function render(now){
   const dt = Math.min(0.25, (now - lastReal) / 1000); lastReal = now; last = now;
   tAnim += dt;
   const date = clock();
-  if (cfg.seed === "daily" && L.dayKey(date) !== dayShown){ dayShown = L.dayKey(date); builtFor = ""; setup(); }
+  if (cfg.seed === "daily" && L.dayKey(date) !== dayShown){ dayShown = L.dayKey(date); rebuild(); }
   const info = live.frame(date, tAnim, buf, cfg.hour ?? undefined);
   ctx.putImageData(img, 0, 0);
   if (!hud.hidden) hud.textContent = `${info.biomeName} · ${info.place}\n${fmt(info.hour)}  ${info.from}${info.from !== info.to ? " → " + info.to : ""}  ·  ${info.weather}${info.fireworks ? "  ·  fireworks" : ""}\nsun ${fmt(info.sunrise)}–${fmt(info.sunset)}  ·  beach ${Math.round(info.crowd * 100)}%  ·  tide ${info.tide > 0.33 ? "high" : info.tide < -0.33 ? "low" : "mid"}${cfg.speed > 1 ? "  ·  ×" + cfg.speed : ""}`;
   // build the next time of day's scene ahead of time while idle
   if (info.next && info.next !== prepared){ prepared = info.next; idle(() => live.prepare(info.next)); }
 }
-addEventListener("resize", () => { clearTimeout(setup.t); setup.t = setTimeout(setup, 300); });
+addEventListener("resize", () => { clearTimeout(rebuild.t); rebuild.t = setTimeout(rebuild, 300); });
 setup();
 requestAnimationFrame(tick);
 </script>

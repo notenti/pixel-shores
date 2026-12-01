@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live Wallpaper Test</title>
+<style>
+  /* A test bench for live.html: the wallpaper fills the window, with the Mac app's settings as buttons. */
+  :root { --bg: #0b1214; --panel: rgba(11,18,20,.86); --fg: #eaf2ef; --muted: #9fb5b0; --line: #2a3a3d; --accent: #5cc8b8; --warn: #f0a35e; color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.4 -apple-system, system-ui, sans-serif; overflow: hidden; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  #panel { position: fixed; top: 16px; right: 16px; width: 260px; max-height: calc(100% - 32px); overflow: auto; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(8px); }
+  h1 { font-size: 13px; margin: 0 0 8px; font-weight: 600; }
+  label { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin: 10px 0 4px; }
+  select, button { font: inherit; color: var(--fg); background: #16252a; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+  select { width: 100%; }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: var(--accent); }
+  button[aria-pressed="true"] { background: #1d3d3a; border-color: var(--accent); }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .row button { flex: 1; }
+  #stats { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font: 12px/1.6 ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  #stats b { font-weight: 600; }
+  .ok { color: var(--accent); } .bad { color: var(--warn); }
+  #hide { position: absolute; top: 10px; right: 10px; padding: 2px 7px; }
+  #panel.min > :not(h1):not(#hide) { display: none; }
+</style>
+</head>
+<body>
+<iframe id="wall" src="live.html?fps=30" title="Live wallpaper"></iframe>
+<div id="panel">
+  <h1>Live wallpaper test</h1>
+  <button id="hide" title="Hide the panel">–</button>
+
+  <label for="coast">Coast</label>
+  <select id="coast"></select>
+
+  <label>Place</label>
+  <div class="row"><button data-seed="daily">Today's</button><button id="shuffle">Shuffle</button></div>
+
+  <label for="weather">Weather</label>
+  <select id="weather"></select>
+
+  <label>Pixel size</label>
+  <div class="row" id="scales"></div>
+
+  <label>Extras</label>
+  <div class="row"><button id="hud" aria-pressed="false">Overlay</button><button id="ff" aria-pressed="false">Day in 2 min</button></div>
+
+  <div id="stats">Change a setting to measure it.</div>
+</div>
+<script>
+"use strict";
+// Each button calls pixelShoresSet in the wallpaper page, exactly as the Mac app's menu does,
+// and the panel reports how long the new scene took to appear and the longest gap between frames meanwhile.
+const COASTS = [["auto","Any coast"],["maui","Lava Point"],["riviera","Riviera Cove"],["caribbean","Caribbean Pier"],["maldives","Lagoon Villas"],["krabi","Karst Bay"],["oregon","Haystack Coast"],["sydney","Surf Beach"],["seychelles","Granite Cove"],["cape","Penguin Cove"],["baja","Desert Coast"],["cyclades","Cyclades Cove"],["iceland","Black Sand"],["antarctic","Ice Coast"],["costarica","River Mouth"],["cornwall","Cornish Cove"],["skeleton","Skeleton Coast"]];
+const WEATHERS = [["auto","Suits the coast"],["clear","Clear"],["clouds","Afternoon clouds"],["marine","Morning fog"],["overcast","Overcast"],["showers","Passing showers"],["storm","Afternoon storm"]];
+const SCALES = [[6,"Chunky"],[4,"Standard"],[3,"Fine"]];
+const $ = id => document.getElementById(id), wall = $("wall"), stats = $("stats");
+const state = { coast: "auto", seed: "daily", weather: "auto", scale: 4, hud: false, ff: false };
+
+for (const [v, t] of COASTS) $("coast").add(new Option(t, v));
+for (const [v, t] of WEATHERS) $("weather").add(new Option(t, v));
+for (const [v, t] of SCALES) { const b = document.createElement("button"); b.textContent = t; b.dataset.scale = v; $("scales").append(b); }
+
+const w = () => wall.contentWindow;
+let run = 0;
+function apply(change, label) {
+  Object.assign(state, change);
+  const win = w();
+  if (!win || !win.pixelShoresSet) { stats.textContent = "The wallpaper is still loading…"; return; }
+  const before = win.eval("live"), t0 = win.performance.now(), id = ++run;
+  win.pixelShoresSet({ coast: state.coast, seed: state.seed, weather: state.weather, scale: state.scale, hud: state.hud, speed: state.ff ? 720 : 1 });
+  syncButtons();
+  // follow the wallpaper's own animation frames until the new scene is on screen
+  let prev = t0, gap = 0, swapped = null;
+  const watch = now => {
+    if (id !== run) return;
+    gap = Math.max(gap, now - prev); prev = now;
+    if (swapped === null && win.eval("live") !== before) swapped = now - t0;
+    if (swapped === null && now - t0 > 10000) return show(label, null, gap);
+    if (swapped !== null && now - t0 > swapped + 250) return show(label, swapped, gap);
+    win.requestAnimationFrame(watch);
+  };
+  win.requestAnimationFrame(watch);
+  stats.innerHTML = `<b>${label}</b><br>building…`;
+}
+function show(label, swapped, gap) {
+  const smooth = gap <= 50;
+  stats.innerHTML = `<b>${label}</b><br>` +
+    (swapped === null ? "no new scene was needed<br>" : `new scene on screen after ${Math.round(swapped)} ms<br>`) +
+    `longest frame gap: <span class="${smooth ? "ok" : "bad"}">${Math.round(gap)} ms</span> ${smooth ? "(smooth)" : "(stutter)"}`;
+}
+function syncButtons() {
+  $("coast").value = state.coast; $("weather").value = state.weather;
+  for (const b of document.querySelectorAll("[data-scale]")) b.setAttribute("aria-pressed", +b.dataset.scale === state.scale);
+  document.querySelector("[data-seed]").setAttribute("aria-pressed", state.seed === "daily");
+  $("hud").setAttribute("aria-pressed", state.hud); $("ff").setAttribute("aria-pressed", state.ff);
+}
+
+$("coast").onchange = e => apply({ coast: e.target.value }, "Coast: " + e.target.selectedOptions[0].text);
+$("weather").onchange = e => apply({ weather: e.target.value }, "Weather: " + e.target.selectedOptions[0].text);
+document.querySelector("[data-seed]").onclick = () => apply({ seed: "daily" }, "Place: today's");
+$("shuffle").onclick = () => { const s = String(1 + Math.floor(Math.random() * 999999)); apply({ seed: s }, "Place: #" + s); };
+$("scales").onclick = e => { const v = e.target.dataset.scale; if (v) apply({ scale: +v }, "Pixel size: " + e.target.textContent); };
+$("hud").onclick = () => apply({ hud: !state.hud }, "Overlay " + (state.hud ? "off" : "on"));
+$("ff").onclick = () => apply({ ff: !state.ff }, "Day in 2 min " + (state.ff ? "off" : "on"));
+$("hide").onclick = () => { const min = $("panel").classList.toggle("min"); $("hide").textContent = min ? "+" : "–"; $("hide").title = min ? "Show the panel" : "Hide the panel"; };
+syncButtons();
+</script>
+</body>
+</html>
