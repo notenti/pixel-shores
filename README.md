@@ -50,7 +50,7 @@ Click the water-waves icon in the menu bar to choose:
 | **Weather** | suits the coast, or pin clear, clouds, morning fog, overcast, showers or storm |
 | **Pixel size** | chunky, standard or fine |
 | **Frame rate** | 6, 10 or 15 frames per second |
-| **Extras** | whales, weekend fireworks, a time-and-weather overlay, and "Play a day in 2 minutes" |
+| **Extras** | a time-and-weather overlay, and "Play a day in 2 minutes" |
 | **Pause**, **Open at Login**, **Quit** | |
 
 ### Performance

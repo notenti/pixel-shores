@@ -56,10 +56,11 @@ function setup(){
   W = Math.ceil(sw / k); H = Math.ceil(sh / k);
   const now = clock(), day = L.dayKey(now);
   const seed = cfg.seed === "daily" ? day : parseInt(cfg.seed, 10) || 1;
-  const key = [W, H, seed, cfg.coast].join(":");
+  const key = [W, H, seed, cfg.coast, cfg.weather, cfg.whales].join(":");
   if (key === builtFor) return;
   builtFor = key;
-  canvas.width = W; canvas.height = H;
+  // resizing a canvas clears it, so only do it when the size really changes
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
   // whole-number scale, centred; any overflow is cropped by the window edge
   const cssW = W * k / dpr, cssH = H * k / dpr;
   Object.assign(canvas.style, { width: cssW + "px", height: cssH + "px", left: Math.floor((innerWidth - cssW) / 2) + "px", top: Math.floor((innerHeight - cssH) / 2) + "px" });
@@ -74,9 +75,15 @@ const fmt = h => `${pad(h)}:${pad((h % 1) * 60)}`;
 let last = 0, tAnim = 0, lastReal = performance.now(), dayShown = -1, paused = false;
 // the macOS app calls this when the desktop is hidden, the screen is locked or the displays sleep
 window.pixelShoresPause = p => { paused = !!p; lastReal = performance.now(); };
-// the macOS app calls this to change settings that don't need the scene rebuilt:
-// { hud, fps, speed, fireworks }. Anything left out stays as it is.
+// the macOS app calls this to change settings without reloading the page:
+// { coast, seed, weather, whales, scale, hud, fps, speed, fireworks }. Anything left out stays as it is.
+// Coast, seed, weather, whales and scale need a new scene; it is built and drawn in this same call,
+// so the old picture stays on screen until the new one replaces it (no black frame in between).
 window.pixelShoresSet = s => {
+  let rebuild = false;
+  for (const k of ["coast", "seed", "weather"]) if (k in s && String(s[k]) !== cfg[k]) { cfg[k] = String(s[k]); rebuild = true; }
+  if ("whales" in s && !!s.whales !== cfg.whales) { cfg.whales = !!s.whales; rebuild = true; }
+  if ("scale" in s) { const k = Math.max(1, Math.round(+s.scale || 4)); if (k !== cfg.scale) { cfg.scale = k; rebuild = true; } }
   if ("fps" in s) cfg.fps = Math.min(30, Math.max(1, +s.fps || 10));
   if ("fireworks" in s) { cfg.fireworks = !!s.fireworks; if (liveOpts) liveOpts.fireworks = cfg.fireworks; }
   if ("speed" in s) {
@@ -88,11 +95,15 @@ window.pixelShoresSet = s => {
   }
   if ("hud" in s) cfg.hud = !!s.hud;
   hud.hidden = !(cfg.hud || cfg.speed > 1);
+  if (rebuild) { builtFor = ""; dayShown = -1; prepared = ""; setup(); render(performance.now()); }
 };
 const idle = window.requestIdleCallback ? (f => requestIdleCallback(f, { timeout: 4000 })) : (f => setTimeout(f, 300));
 function tick(now){
   requestAnimationFrame(tick);
   if (paused || document.hidden || now - last < 1000 / cfg.fps) return;
+  render(now);
+}
+function render(now){
   const dt = Math.min(0.25, (now - lastReal) / 1000); lastReal = now; last = now;
   tAnim += dt;
   const date = clock();
