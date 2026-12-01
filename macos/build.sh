@@ -15,6 +15,12 @@ done
 lipo -create -output "$APP/Contents/MacOS/PixelShores" build/macos/PixelShores-arm64 build/macos/PixelShores-x86_64
 
 cp macos/Info.plist "$APP/Contents/Info.plist"
+# version: $VERSION if set (CI passes the release tag), else the latest local v* tag, else what Info.plist says
+VERSION="${VERSION:-$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)}"
+VERSION="${VERSION#v}"
+if [ -n "$VERSION" ]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
+fi
 cp engine.js live.js live.html "$APP/Contents/Resources/web/"
 iconutil -c icns macos/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 

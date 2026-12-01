@@ -24,6 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build Pixel Shores.app
+        env:
+          # the version shown in the app's menu and About panel: the release being made, if any
+          VERSION: ${{ inputs.release || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
         run: ./macos/build.sh
       - name: Check the bundle
         run: |
