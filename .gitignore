@@ -4,3 +4,4 @@ wallpapers/*/
 .DS_Store
 dist/
 build/
+osm/

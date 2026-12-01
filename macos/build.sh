@@ -21,7 +21,7 @@ VERSION="${VERSION#v}"
 if [ -n "$VERSION" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 fi
-cp engine.js live.js live.html "$APP/Contents/Resources/web/"
+cp engine.js sites.js live.js live.html "$APP/Contents/Resources/web/"
 iconutil -c icns macos/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 
 # ad-hoc signature so macOS will run a locally built app

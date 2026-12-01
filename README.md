@@ -6,7 +6,7 @@
 
 ![Lagoon Villas, late afternoon: a seaplane taxis past the overwater villas while boats, mantas and swimmers move through the lagoon](docs/live.gif)
 
-Pixel Shores draws a seaside from above, one pixel at a time, and keeps it alive on your desktop. The tide comes in, boats head out at dawn, the beach fills up by lunch, fog burns off, lights come on at dusk, and some Friday nights there are fireworks. Every place is generated from a seed: sixteen kinds of coast, from a Maui lava point to an Antarctic ice coast, and a new one every day if you like.
+Pixel Shores draws a seaside from above, one pixel at a time, and keeps it alive on your desktop. The tide comes in, boats head out at dawn, the beach fills up by lunch, fog burns off, lights come on at dusk, and some Friday nights there are fireworks. Every place is generated from a seed: sixteen kinds of coast, from a Maui lava point to an Antarctic ice coast, and a new one every day if you like. Thirteen real Hawaiian beaches, drawn from their OpenStreetMap layouts, sit alongside them.
 
 ![One Friday on Riviera Cove, from before dawn to after the fireworks, in 12 seconds](docs/day.gif)
 
@@ -45,7 +45,7 @@ Click the water-waves icon in the menu bar to choose:
 
 | | |
 |---|---|
-| **Coast** | any of the sixteen, or any coast |
+| **Coast** | any of the sixteen, any coast, or one of the thirteen Hawaiian beaches |
 | **Place** | a new place every day, keep today's, or shuffle to another |
 | **Weather** | suits the coast, or pin clear, clouds, morning fog, overcast, showers or storm |
 | **Pixel size** | chunky, standard or fine |
@@ -90,6 +90,38 @@ macOS has no public API for animated third-party wallpapers. Like other live-wal
 | `costarica` | River Mouth · Pacific Costa Rica | river plume, mangroves, crocodiles, macaws, surfers |
 | `cornwall` | Cornish Cove · Cornwall | hedgerow field patchwork, beach huts, surf |
 | `skeleton` | Skeleton Coast · Namibia | dune ridges, shipwreck in the surf, fur seal colony |
+
+## Thirteen real Hawaiian beaches
+
+![Thirteen Hawaiian beaches drawn from their real OpenStreetMap layouts](docs/hawaii.png)
+
+Besides the invented coasts, Pixel Shores draws thirteen real beaches on Oʻahu and Maui. Their coastline, sand, reef, roads, parking lots, buildings, pools and footpaths come from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors, ODbL), turned so the ocean is at the top. Cars drive the real roads with their headlights on after dark. Building windows light up at dusk, and towers throw shadows as long as they are tall.
+
+| id | beach | what's there |
+|---|---|---|
+| `waikiki` | Waikīkī Beach · Honolulu | hotels and Kalākaua Ave traffic, surf lessons, outrigger canoes, catamarans, board racks, tiki torches, manu-o-kū (white terns) |
+| `hanauma` | Hanauma Bay · SE Oʻahu | crater bay, reef flats full of snorkelers, honu, no boats |
+| `lanikai` | Lanikai Beach · Windward Oʻahu | beach houses, kayaks heading for the Mokuluas, paddleboards |
+| `makapuu` | Makapuʻu Beach · East Oʻahu | heavy shorebreak with bodysurfers, humpbacks, ʻiwa (frigatebirds) |
+| `waimea` | Waimea Bay · North Shore | river lagoon, Kam Hwy, family pop-up tents, a jumper off the rock at sunset |
+| `pipeline` | ʻEhukai · Pipeline | big surf packed with surfers, beach houses, ironwoods, chickens |
+| `laniakea` | Laniākea · North Shore | honu basking on the sand with onlookers, food trucks, highway traffic, sometimes a monk seal |
+| `mokuleia` | Mokulēʻia · North Shore | quiet ironwood shore, kitesurfers, skydivers drifting down, monk seals behind rope rings |
+| `kaanapali` | Kāʻanapali Beach · West Maui | resorts, golf, Black Rock cliff diver at sunset, catamarans, humpbacks |
+| `napili` | Nāpili Bay · West Maui | sheltered bay with condos and pools, lots of honu and snorkelers |
+| `makena` | Mākena · Big Beach | wide sand, kiawe scrub, shorebreak, food trucks by the lot |
+| `hookipa` | Hoʻokipa · North Shore Maui | windsurfers, surfers, dozens of honu hauled out on the sand |
+| `waianapanapa` | Waiʻānapanapa · Hāna Coast | black-sand cove, lava cliffs, jungle trails |
+
+"Any coast" still picks only from the invented coasts. Choose a Hawaiian beach by id (`--coast waikiki`, `live.html?coast=waikiki`) or from the **Hawaiian beaches** submenu in the Mac app.
+
+To refresh the map data or add a beach, edit `tools/beaches.json` and run:
+
+```sh
+node tools/fetch-osm.js osm/          # download OpenStreetMap features around each beach (Overpass API)
+node tools/build-sites.js osm/        # rebuild sites.js
+node tools/hawaii-sheet.js            # rebuild docs/hawaii.png
+```
 
 ## Weather
 

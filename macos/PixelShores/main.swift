@@ -29,6 +29,22 @@ let COASTS: [(id: String, name: String, place: String)] = [
     ("cornwall", "Cornish Cove", "Cornwall"),
     ("skeleton", "Skeleton Coast", "Namibia"),
 ]
+// real Hawaiian beaches, drawn from OpenStreetMap layouts in sites.js
+let HAWAII: [(id: String, name: String, place: String)] = [
+    ("waikiki", "Waikīkī Beach", "Honolulu · Oʻahu"),
+    ("hanauma", "Hanauma Bay", "Southeast Oʻahu"),
+    ("lanikai", "Lanikai Beach", "Windward Oʻahu"),
+    ("makapuu", "Makapuʻu Beach", "East Oʻahu"),
+    ("waimea", "Waimea Bay", "North Shore · Oʻahu"),
+    ("pipeline", "ʻEhukai · Pipeline", "North Shore · Oʻahu"),
+    ("laniakea", "Laniākea", "North Shore · Oʻahu"),
+    ("mokuleia", "Mokulēʻia", "North Shore · Oʻahu"),
+    ("kaanapali", "Kāʻanapali Beach", "West Maui"),
+    ("napili", "Nāpili Bay", "West Maui"),
+    ("makena", "Mākena · Big Beach", "South Maui"),
+    ("hookipa", "Hoʻokipa", "North Shore · Maui"),
+    ("waianapanapa", "Waiʻānapanapa", "Hāna Coast · Maui"),
+]
 let WEATHERS: [(id: String, name: String)] = [
     ("auto", "Suits the coast"), ("clear", "Clear"), ("clouds", "Afternoon clouds"), ("marine", "Morning fog"),
     ("overcast", "Overcast"), ("showers", "Passing showers"), ("storm", "Afternoon storm"),
@@ -255,6 +271,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         coast.addItem(item("Any coast", #selector(pickCoast(_:)), "auto", Settings.coast == "auto"))
         coast.addItem(.separator())
         for c in COASTS { coast.addItem(item("\(c.name) · \(c.place)", #selector(pickCoast(_:)), c.id, Settings.coast == c.id)) }
+        coast.addItem(.separator())
+        let hawaii = NSMenu()
+        for c in HAWAII { hawaii.addItem(item("\(c.name) · \(c.place)", #selector(pickCoast(_:)), c.id, Settings.coast == c.id)) }
+        let hawaiiItem = coast.addItem(withTitle: "Hawaiian beaches", action: nil, keyEquivalent: "")
+        hawaiiItem.submenu = hawaii
+        if HAWAII.contains(where: { $0.id == Settings.coast }) { hawaiiItem.state = .mixed }
         menu.addItem(submenu("Coast", coast))
 
         let place = NSMenu()
