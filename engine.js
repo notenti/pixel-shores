@@ -1,0 +1,1262 @@
+"use strict";
+// Pixel Shores engine: procedural aerial pixel-art coastlines.
+// makeScene(seed, W, H, {biome, tod, whales}) -> { draw(t, out:Uint32Array, still?) , meta }
+// Layout depends only on seed + biome, so every time of day shows the same place.
+
+// ---------- utilities ----------
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const hex = h => { const n = parseInt(h.slice(1),16); return [n>>16&255, n>>8&255, n&255]; };
+const mix = (a,b,t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
+const pack = c => ((255<<24)|((clamp(c[2],0,255)|0)<<16)|((clamp(c[1],0,255)|0)<<8)|(clamp(c[0],0,255)|0))>>>0;
+const unpack = v => [v&255, v>>8&255, v>>16&255];
+const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v+0.5)/16);
+const bay = (x,y) => BAYER[((y|0)&3)*4+((x|0)&3)];
+function clamp(v,a,b){ return v<a?a:v>b?b:v; }
+function hash2(x,y,s){ let h = Math.imul(x|0,374761393) + Math.imul(y|0,668265263) + Math.imul(s|0,2246822519); h = Math.imul(h^(h>>>13),1274126177); return ((h^(h>>>16))>>>0)/4294967296; }
+function vnoise(x,y,sd){ const xi=Math.floor(x), yi=Math.floor(y), fx=x-xi, fy=y-yi, sx=fx*fx*(3-2*fx), sy=fy*fy*(3-2*fy);
+  const a=hash2(xi,yi,sd), b=hash2(xi+1,yi,sd), c=hash2(xi,yi+1,sd), d=hash2(xi+1,yi+1,sd);
+  return a+(b-a)*sx+(c-a)*sy+(a-b-c+d)*sx*sy; }
+const fbm = (x,y,sd) => vnoise(x,y,sd)*0.55 + vnoise(x*2.03,y*2.03,sd+1)*0.3 + vnoise(x*4.1,y*4.1,sd+2)*0.15;
+const WHITE = [255,255,255], BLACK = [0,0,0];
+const SHADOW = [30,56,92];
+
+// ---------- people & fabric ----------
+const SKIN = ["#f1cdb0","#e3b08c","#c68c66","#9a6343","#6b4430"].map(hex);
+const HAIR = ["#1c1510","#3b2416","#6b4a2a","#d9b56a","#2a2a2a","#a8432a"].map(hex);
+const CLOTH = ["#e2574c","#f3c43f","#3fa37a","#283a6b","#ef8fb4","#2fa3c8","#f4f1ec","#8a5bd1","#ff8a3d","#1c1f2b"].map(hex);
+const FABRIC = [["#e2574c","#f4efe6"],["#2f86c8","#f4efe6"],["#f3c43f","#e98a3b"],["#3fa37a","#f4efe6"],["#ef8fb4","#ffffff"],["#283a6b","#f3c43f"],["#ff8a3d","#2fa3c8"],["#8a5bd1","#f4efe6"]].map(p=>p.map(hex));
+
+// ---------- time of day ----------
+const TODS = {
+  morning: { name:"Morning",     mul:[0.97,0.97,1.02], add:[8,6,14],  sv:[2.5,-6], amt:.32, glint:5,  glintC:[255,250,240], lights:0 },
+  midday:  { name:"Midday",      mul:[1,1,1],          add:[0,0,0],   sv:[1.5,2.5], amt:.36, glint:7,  glintC:[255,255,255], lights:0 },
+  golden:  { name:"Golden hour", mul:[1.03,0.93,0.78], add:[16,8,0],  sv:[2.6,6.5],    amt:.42, glint:13, glintC:[255,236,190], lights:0 },
+  sunset:  { name:"Sunset",      mul:[1.0,0.82,0.7],   add:[10,4,16], sv:[2.6,9],   amt:.46, glint:24, glintC:[255,196,120], lights:1 },
+  night:   { name:"Night",       mul:[0.2,0.25,0.42],  add:[5,9,24],  sv:[-2,5],   amt:.28, glint:12, glintC:[190,215,255], lights:2 },
+};
+const TOD_KEYS = Object.keys(TODS);
+
+// ---------- coasts ----------
+const BIOMES = {
+  maui: { name:"Lava Point", place:"West Maui",
+    sand:["#f2dfae","#dcc38c","#fbefcf","#cfb37a"], sandTex:"fine",
+    water:["#a8ecdf","#6fdcd0","#33c0c6","#1f97c0","#176aa8","#12498a"], depth:1, seabed:["reef","#3e7b78",.8],
+    layout:"straight", shoreY:[.42,.52], sandFrac:.2,
+    rock:{ style:"lava", c:["#3a3330","#5c5049","#1f1a18"], veg:"#8a8c45" }, headland:[.92,1],
+    veg:{ style:"naupaka", c:["#1f5a35","#2f7a43","#4f9a52"] }, back:{ style:"lawn", c:["#5fae4f","#6cbb58","#4a9a44"] }, path:"pavers",
+    trees:{ edge:["palm",7], back:[["palm",3],["broad",1.5]], broad:["#2f6a3a","#3f8a48","#64a858"] },
+    props:{ umbrellas:5, towels:6, chairs:3, rack:.7, beachedCat:.55, castles:1.5, torches:1, hibiscus:4 },
+    structs:{ bar:.25, lighthouse:0 },
+    boats:{ canoe:.7, catamaran:.8, sup:2, kayak:.5 },
+    animals:{ whale:["humpback",1,3], dolphins:.45, turtles:[1,4], birds:["gull",2], fish:1 },
+    people:{ swimmers:8, snorkelers:4, walkers:7, surfers:0 }, surf:1 },
+
+  riviera: { name:"Riviera Cove", place:"Ligurian coast",
+    sand:["#e6d9c2","#c8b79c","#f6efe2","#b3a287"], sandTex:"pebbles",
+    water:["#c2efe8","#86dcd8","#40b8cc","#1e86b8","#155f9c","#0f3f78"], depth:.65, seabed:["grass","#2f5f62",.8],
+    layout:"cove", shoreY:[.46,.56], sandFrac:.13,
+    rock:{ style:"limestone", c:["#d6cbb4","#eee5d2","#a4967c"], veg:"#5e7a3e" }, headland:[1,2],
+    veg:{ style:"scrub", c:["#566b36","#6f8545","#8c9a5a"] }, back:{ style:"village", c:["#d9cdb7","#c4b69c","#7f8a52"], house:"riviera" }, path:"pavers",
+    trees:{ edge:["upine",2], back:[["upine",3],["cypress",2]] },
+    props:{ lido:1, towels:3, castles:.3 },
+    structs:{ platform:.8, lighthouse:.4 },
+    boats:{ yacht:2, sailboat:2.5, rowboat:1.5, jetski:.4, kayak:.5 },
+    animals:{ dolphins:.5, birds:["gull",3], fish:1 },
+    people:{ swimmers:12, snorkelers:2, walkers:6, surfers:0 }, surf:.45 },
+
+  caribbean: { name:"Caribbean Pier", place:"Leeward Antilles",
+    sand:["#fbf4e4","#ebdfc2","#ffffff","#e2d4b2"], sandTex:"fine",
+    water:["#d2fbf2","#a2efe4","#69ddd8","#33bfd0","#1c93c3","#13629e"], depth:1.5, seabed:["grass","#6aa88a",.6],
+    layout:"straight", shoreY:[.46,.56], sandFrac:.2,
+    rock:{ style:"ironshore", c:["#7d746a","#a39a8e","#4f4840"], veg:"#7c9a4a" }, headland:[.35,1],
+    veg:{ style:"seagrape", c:["#2f6a34","#4a8a42","#73ab5a"] }, back:{ style:"jungle", c:["#2a5a2e","#356a36","#1f4a26"] }, path:null,
+    trees:{ edge:["palm",10], back:[["palm",6],["broad",5]], broad:["#2f6a34","#3e8442","#5aa052"] },
+    props:{ umbrellas:2, loungers:6, towels:4, castles:.6, hammocks:1 },
+    structs:{ pier:.85, bar:.75 },
+    boats:{ catamaran:1, sailboat:1.5, kayak:1.2, sup:1.5, jetski:.6 },
+    animals:{ dolphins:.4, turtles:[1,3], rays:[1,4], birds:["pelican",2], fish:2 },
+    people:{ swimmers:9, snorkelers:3, walkers:5, surfers:0 }, surf:.45 },
+
+  maldives: { name:"Lagoon Villas", place:"Maldives atoll",
+    sand:["#fff9ee","#efe5cf","#ffffff","#e8dcc2"], sandTex:"fine",
+    water:["#e0fff7","#acf4ea","#70e4de","#3cc5d4","#1a8cc2","#0f5797"], depth:2, seabed:["reef","#5aa79a",.55],
+    layout:"atoll", shoreY:[.6,.68], sandFrac:.1,
+    rock:null, headland:[0,0],
+    veg:{ style:"seagrape", c:["#2c6a3a","#43874a","#69a85c"] }, back:{ style:"jungle", c:["#1f5230","#2a6438","#184428"] }, path:null,
+    trees:{ edge:["palm",9], back:[["palm",8],["broad",5]], broad:["#255e33","#357a40","#52984f"] },
+    props:{ loungers:5, towels:2, umbrellas:1 },
+    structs:{ villas:1 },
+    boats:{ seaplane:.7, dhoni:1, kayak:1.5, sup:1.2 },
+    animals:{ mantas:[1,3], sharks:[2,5], turtles:[1,3], dolphins:.4, birds:["gull",1], fish:3 },
+    people:{ swimmers:5, snorkelers:4, walkers:3, surfers:0 }, surf:.35, bio:true },
+
+  krabi: { name:"Karst Bay", place:"Andaman Sea",
+    sand:["#efdcb2","#d6bf92","#f8ecd0","#c3ab7f"], sandTex:"fine",
+    water:["#bfe8d6","#86d4c2","#4cbcb2","#2b98a5","#1e7290","#165172"], depth:1, seabed:["reef","#3b7a6a",.35],
+    layout:"straight", shoreY:[.5,.6], sandFrac:.17,
+    rock:{ style:"karst", c:["#8b8780","#b8b2a8","#53504b"], veg:"#2f6b3a" }, headland:[1,1], karst:[2,4],
+    veg:{ style:"seagrape", c:["#2b5e30","#3f7a3e","#5f9a50"] }, back:{ style:"jungle", c:["#244e2a","#2f6232","#1a3e22"] }, path:null,
+    trees:{ edge:["palm",5], back:[["broad",8],["palm",3]], broad:["#2a5e2e","#3b7a3a","#5c9a4c"] },
+    props:{ umbrellas:2, towels:5, longtailsBeached:1.6, rack:.4 },
+    structs:{ bar:.4 },
+    boats:{ longtail:3, kayak:2, sup:.6 },
+    animals:{ birds:["gull",1], fish:2, turtles:[0,1] },
+    people:{ swimmers:8, snorkelers:1, walkers:5, surfers:0 }, surf:.3 },
+
+  oregon: { name:"Haystack Coast", place:"Pacific Northwest",
+    sand:["#b9b2a2","#9c9587","#cec8ba","#868073"], sandTex:"fine",
+    water:["#a6cbc2","#7fb2b0","#5d949c","#457788","#355f74","#294a60"], depth:1.2, seabed:["kelp","#4f5228",.75],
+    layout:"straight", shoreY:[.4,.48], sandFrac:.3,
+    rock:{ style:"basalt", c:["#3c3e41","#5b5e62","#222426"], veg:"#4d6a3a" }, headland:[.5,1], stacks:[2,5],
+    veg:{ style:"dunegrass", c:["#7f8a4a","#9aa060","#b6b07a"] }, back:{ style:"forest", c:["#3a4c30","#465c38","#2e3e28"] }, path:null,
+    trees:{ edge:["conifer",3], back:[["conifer",14]], conifer:["#25462e","#35643c","#55854f"] },
+    props:{ driftwood:7, firepits:1.5, towels:1, kites:1.2, starfish:1 },
+    structs:{ lighthouse:.55 },
+    boats:{ trawler:.5, kayak:.4 },
+    animals:{ whale:["orca",1,1], grayWhale:.5, seals:[3,9], birds:["gull",6], fish:0 },
+    people:{ swimmers:0, snorkelers:0, walkers:10, surfers:2, dogs:.5 }, surf:1.25 },
+
+  sydney: { name:"Surf Beach", place:"Eastern Australia",
+    sand:["#f3dba3","#dcc083","#fbecca","#ccb079"], sandTex:"fine",
+    water:["#b4ece0","#76d6ce","#38b6c3","#2190bb","#1a67a3","#134a84"], depth:1, seabed:["reef","#3d7c7a",.35],
+    layout:"cove", shoreY:[.42,.5], sandFrac:.24,
+    rock:{ style:"sandstone", c:["#c99a62","#e0b880","#8e6a40"], veg:"#8a9a52" }, headland:[1,2],
+    veg:{ style:"dunegrass", c:["#7f9a4a","#99b060","#b4be7a"] }, back:{ style:"lawn", c:["#5aa64c","#66b257","#478f40"] }, path:"pavers",
+    trees:{ edge:["conifer",1.5], back:[["conifer",3],["broad",1]], conifer:["#2f5a36","#3f7444","#5e9458"], broad:["#3b6a34","#4f8442","#6a9e54"] },
+    props:{ umbrellas:4, towels:12, flags:1, surfboards:4, volleyball:.5, castles:1 },
+    structs:{ lifeguard:1, oceanPool:.85 },
+    boats:{ rib:.6, sup:.6 },
+    animals:{ whale:["humpback",0,2], dolphins:.6, birds:["gull",3], fish:0 },
+    people:{ swimmers:12, snorkelers:0, walkers:9, surfers:8, dogs:.3 }, surf:1.8 },
+
+  seychelles: { name:"Granite Cove", place:"Seychelles",
+    sand:["#fbefd9","#e9d8b9","#fff7e9","#dfcaa4"], sandTex:"fine",
+    water:["#c6f6ea","#8be8da","#4ecfce","#25a8c6","#1a7eb4","#135698"], depth:1.2, seabed:["reef","#4c8f86",.7],
+    layout:"cove", shoreY:[.46,.56], sandFrac:.18,
+    rock:{ style:"granite", c:["#c4a294","#e2c3b3","#8b6a5e"], veg:"#4f8a45" }, headland:[1,2], boulders:[3,6],
+    veg:{ style:"seagrape", c:["#2c6234","#447e40","#679e56"] }, back:{ style:"jungle", c:["#24502c","#2f6234","#1b4024"] }, path:null,
+    trees:{ edge:["palm",6], back:[["broad",7],["palm",4]], broad:["#2a5e30","#3a7a3c","#5a9a50"] },
+    props:{ towels:4, umbrellas:1, tortoises:2 },
+    structs:{},
+    boats:{ sailboat:2, catamaran:.6, kayak:1 },
+    animals:{ turtles:[1,3], rays:[0,2], dolphins:.25, birds:["gull",1], fish:2 },
+    people:{ swimmers:6, snorkelers:3, walkers:4, surfers:0 }, surf:.55 },
+
+  cape: { name:"Penguin Cove", place:"Cape Peninsula",
+    sand:["#f2eadb","#ddd3bc","#faf6ec","#cfc4ac"], sandTex:"fine",
+    water:["#c0e6df","#8ccfca","#58b0b6","#3a8ea4","#2b6f8c","#215472"], depth:.9, seabed:["kelp","#5a5a2a",.4],
+    layout:"cove", shoreY:[.44,.54], sandFrac:.16,
+    rock:{ style:"granite", c:["#a8a398","#cdc8bd","#6c6860"], veg:"#6c7a45", lichen:true }, headland:[1,2], boulders:[5,9],
+    veg:{ style:"fynbos", c:["#5d6b3c","#76844a","#93985e"] }, back:{ style:"scrub", c:["#6a7444","#7f8850","#545c36"] }, path:"boardwalk",
+    trees:{ edge:["bush",4], back:[["bush",22],["broad",2]], broad:["#4a5a32","#5e7040","#7d8a52"], bush:["#56603a","#6c7848","#8e9660"] },
+    props:{ towels:2, penguins:22 },
+    structs:{ lighthouse:.3 },
+    boats:{ kayak:.6 },
+    animals:{ whale:["right",1,2], seals:[0,3], birds:["gull",4], fish:0 },
+    people:{ swimmers:3, snorkelers:0, walkers:6, surfers:0 }, surf:.85 },
+
+  baja: { name:"Desert Coast", place:"Baja California",
+    sand:["#ead1a2","#d1b482","#f6e3be","#c4a678"], sandTex:"fine",
+    water:["#ade9de","#6dd5cc","#2fb8c4","#1f8dba","#1969a5","#134b87"], depth:.9, seabed:["reef","#4a8a7c",.4],
+    layout:"straight", shoreY:[.44,.54], sandFrac:.22,
+    rock:{ style:"sandstone", c:["#b8895c","#d6a977","#7b5838"], veg:"#8b8a4a" }, headland:[.9,1], boulders:[0,3],
+    veg:{ style:"scrub", c:["#8a8448","#a29a5c","#c0b27a"] }, back:{ style:"desert", c:["#dcc192","#c7a978","#8f8a4c"] }, path:null,
+    trees:{ edge:["cactus",3], back:[["cactus",10],["bush",14],["palm",.6]], bush:["#6e6a3a","#8a8448","#a8a060"] },
+    props:{ palapas:5, towels:4, pangasBeached:3, rack:.3 },
+    structs:{},
+    boats:{ panga:2, kayak:1, sailboat:.5 },
+    animals:{ grayWhale:1, sealions:[2,6], dolphins:.5, birds:["pelican",4], fish:2 },
+    people:{ swimmers:6, snorkelers:2, walkers:5, surfers:0 }, surf:.7 },
+
+  cyclades: { name:"Cyclades Cove", place:"Aegean islands",
+    sand:["#efe1c2","#d8c6a0","#faf2dd","#c8b38a"], sandTex:"pebbles",
+    water:["#c3f1ee","#84dde0","#3fbad5","#1d8acb","#1460ad","#0f4089"], depth:.7, seabed:["grass","#2b6466",.7],
+    layout:"cove", shoreY:[.46,.56], sandFrac:.13,
+    rock:{ style:"granite", c:["#b6ab9a","#d4cab9","#7a7164"], veg:"#8a8f5a" }, headland:[1,2], boulders:[0,3],
+    veg:{ style:"scrub", c:["#7c8150","#949860","#b0ae7c"] }, back:{ style:"village", c:["#e2d8c4","#cfc3ab","#8f9260"], house:"cyclades" }, path:"pavers",
+    trees:{ edge:["broad",2], back:[["broad",3],["bush",6]], broad:["#6e7a56","#87926a","#a3ab86"], bush:["#6c7448","#848c58","#a0a474"] },
+    props:{ palapas:5, towels:3 },
+    structs:{ lighthouse:.4 },
+    boats:{ caique:2.5, sailboat:1.5, yacht:1, kayak:.5 },
+    animals:{ dolphins:.45, birds:["gull",2], fish:1 },
+    people:{ swimmers:9, snorkelers:2, walkers:5, surfers:0 }, surf:.45 },
+};
+const BIOME_KEYS = Object.keys(BIOMES);
+function biomeFor(seed){ return BIOME_KEYS[Math.floor(hash2(seed, 77, 13)*BIOME_KEYS.length)]; }
+
+// ---------- scene ----------
+function makeScene(seed, W, H, opts){
+  const bk = (opts.biome && opts.biome !== "auto") ? opts.biome : biomeFor(seed);
+  const B = BIOMES[bk];
+  const TOD = TODS[opts.tod || "midday"];
+  const night = TOD.lights === 2, lightsOn = TOD.lights > 0;
+  const rng = mulberry32((seed*2654435761 ^ (BIOME_KEYS.indexOf(bk)+1)*40503)>>>0);
+  const R = () => rng();
+  const range = (a,b) => a + R()*(b-a);
+  const pick = arr => arr[Math.floor(R()*arr.length)];
+  const wf = W/320;
+  const cnt = v => { if (!v) return 0; const x = v*wf*Math.max(1, H/300); return x < 1 ? (R() < x ? 1 : 0) : Math.round(x*(0.6 + R()*0.8)); };
+  const between = a => a ? Math.round(a[0] + R()*(a[1]-a[0])*Math.max(0.6, Math.min(1.6, wf))) : 0;
+  const s = 1, p = 1;
+  const sd = seed % 99991;
+  const N = W*H;
+  const FS = Math.max(1, H/300), FQ = Math.sqrt(FS); // landscape scale: features grow with the canvas, sprites stay pixel-sized
+  const col = {};
+  const cs = B.sand.map(hex); col.sand = cs[0]; col.sandDark = cs[1]; col.sandLight = cs[2]; col.wet = cs[3];
+  const WC = B.water.map(hex);
+  col.foam = WHITE; col.caustic = mix(WC[0], WHITE, 0.6);
+  const SV = TOD.sv;
+
+  // ---- shoreline ----
+  const shore = new Float32Array(W);
+  const sBase = range(B.shoreY[0], B.shoreY[1]);
+  const bayDir = R() < 0.5 ? 1 : -1, tilt = (R()-0.5)*0.1;
+  for (let x=0;x<W;x++){
+    const u = x/W;
+    let y = H*sBase + (fbm(x*0.011/FS, 3.7, sd)-0.5)*H*0.14 + Math.sin(u*Math.PI)*H*0.05*bayDir + (u-0.5)*H*tilt;
+    if (B.layout === "cove") y += Math.sin(u*Math.PI)*H*0.08 - H*0.04;
+    if (B.layout === "atoll") y += (fbm(x*0.006/FS, 8.1, sd)-0.5)*H*0.12;
+    shore[x] = y;
+  }
+  const shoreAt = x => shore[clamp(Math.round(x),0,W-1)];
+
+  // ---- rocks ----
+  const shapes = [];
+  const rockC = B.rock ? B.rock.c.map(hex) : null;
+  if (B.rock){
+    let nh = R() < B.headland[0] ? (B.headland[1] > 1 && (B.layout === "cove" || R() < 0.4) ? 2 : 1) : 0;
+    const firstSide = R() < 0.5 ? -1 : 1;
+    for (let k=0;k<nh;k++){
+      const side = k === 0 ? firstSide : -firstSide;
+      const Rr = range(30, 48) * FS * (bk === "krabi" ? 1.3 : 1);
+      const cx = side < 0 ? range(-Rr*0.2, W*0.1) : range(W*0.9, W + Rr*0.2);
+      const cy = shoreAt(cx) - Rr*range(0.15, 0.4);
+      shapes.push({ cx, cy, rx: Rr, ry: Rr*range(0.6,0.8), n: 0.9, f: 0.09/FS, kind:"head" });
+    }
+    const nb = between(B.boulders);
+    for (let k=0;k<nb;k++){
+      const cxc = range(W*0.05, W*0.95), cyc = shoreAt(cxc) + range(-18, 6)*FS;
+      const m = 1 + Math.floor(R()*4);
+      for (let j=0;j<m;j++){ const r = range(3, 11)*FQ; shapes.push({ cx: cxc + range(-14,14)*FS, cy: cyc + range(-8,8)*FS, rx: r, ry: r*range(0.75,1), n: 0.35, f: 2.2/r, kind:"boulder" }); }
+    }
+    const ns = between(B.stacks);
+    for (let k=0;k<ns;k++){ const r = (k === 0 ? range(12,18) : range(4, 10))*FS; const cx = range(W*0.08, W*0.92); shapes.push({ cx, cy: shoreAt(cx) - range(14*FS, Math.max(16*FS, shoreAt(cx)*0.75)), rx: r, ry: r*range(0.7,1), n: 0.5, f: 2.5/r, kind:"stack" }); }
+    const nk = between(B.karst);
+    for (let k=0;k<nk;k++){ const r = range(10, 24)*FS; const cx = range(W*0.1, W*0.9); shapes.push({ cx, cy: shoreAt(cx) - range(22*FS, Math.max(26*FS, shoreAt(cx)*0.8)), rx: r, ry: r*range(0.65,0.95), n: 0.7, f: 1.8/r, kind:"karst" }); }
+  }
+  const inRock = (x,y) => {
+    for (const sh of shapes){
+      const dx = (x-sh.cx)/sh.rx, dy = (y-sh.cy)/sh.ry, d = dx*dx+dy*dy;
+      if (d > 2.2) continue;
+      if (d < 0.72 + (fbm(x*sh.f, y*sh.f, sd+11+(sh.cx|0))-0.5)*sh.n) return true;
+    }
+    return false;
+  };
+
+  // ---- land bands ----
+  const sandEnd = new Float32Array(W), vegEnd = new Float32Array(W);
+  const pathH = B.path ? 6 : 0;
+  const pathY = B.path ? Math.round(H - range(12, 18)*FS) : H + 10;
+  const backMin = (B.path ? 26 : 16)*FS;
+  for (let x=0;x<W;x++){
+    sandEnd[x] = Math.min(shore[x] + H*(B.sandFrac + fbm(x*0.02/FS, 9, sd)*0.1), H - backMin);
+    vegEnd[x] = sandEnd[x] + (3 + fbm(x*0.1/FQ, 4, sd)*7)*FQ;
+  }
+  // T: 0 water, 1 sand, 2 rock, 3 veg, 4 back, 5 path
+  const T = new Uint8Array(N);
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++){
+    const i = y*W+x;
+    if (inRock(x,y)) T[i] = 2;
+    else if (y < shore[x]) T[i] = 0;
+    else if (y < sandEnd[x]) T[i] = 1;
+    else if (y < vegEnd[x]) T[i] = 3;
+    else if (y >= pathY && y < pathY+pathH) T[i] = 5;
+    else T[i] = 4;
+  }
+
+  // ---- distances ----
+  // exact Euclidean distance transform (Felzenszwalb & Huttenlocher): distance from each masked pixel to the nearest unmasked one
+  function chamfer(mask){
+    const INF = 1e20, M = Math.max(W,H), f = new Float64Array(M), d = new Float64Array(M), v = new Int32Array(M), z = new Float64Array(M+1);
+    const g = new Float64Array(N);
+    for (let i=0;i<N;i++) g[i] = mask[i] ? INF : 0;
+    const pass = n => {
+      let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+      for (let q=1;q<n;q++){
+        let s = ((f[q]+q*q) - (f[v[k]]+v[k]*v[k])) / (2*q - 2*v[k]);
+        while (s <= z[k]) { k--; s = ((f[q]+q*q) - (f[v[k]]+v[k]*v[k])) / (2*q - 2*v[k]); }
+        k++; v[k] = q; z[k] = s; z[k+1] = INF;
+      }
+      k = 0;
+      for (let q=0;q<n;q++){ while (z[k+1] < q) k++; d[q] = (q-v[k])*(q-v[k]) + f[v[k]]; }
+    };
+    for (let x=0;x<W;x++){ for (let y=0;y<H;y++) f[y] = g[y*W+x]; pass(H); for (let y=0;y<H;y++) g[y*W+x] = d[y]; }
+    for (let y=0;y<H;y++){ const o = y*W; for (let x=0;x<W;x++) f[x] = g[o+x]; pass(W); for (let x=0;x<W;x++) g[o+x] = d[x]; }
+    const out = new Float32Array(N);
+    for (let i=0;i<N;i++) out[i] = g[i] >= INF*0.5 ? 1e9 : Math.sqrt(g[i]);
+    return out;
+  }
+  const isWater = new Uint8Array(N), isRock = new Uint8Array(N);
+  for (let i=0;i<N;i++){ isWater[i] = T[i]===0 ? 1 : 0; isRock[i] = T[i]===2 ? 1 : 0; }
+  const dist = chamfer(isWater);
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++){ const i=y*W+x; if (T[i]===0 && dist[i]>1e8) dist[i] = Math.max(1, shore[x]-y); }
+  const rd = chamfer(isRock);
+  const nearRock = new Uint8Array(N);
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++) if (isRock[y*W+x]) for (let dy=-3;dy<=3;dy++) for (let dx=-3;dx<=3;dx++){ const X=x+dx, Y=y+dy; if (X>=0&&Y>=0&&X<W&&Y<H) nearRock[Y*W+X]=1; }
+
+  // ---- water colours ----
+  const base = new Uint32Array(N);
+  const TH = [0, 3, 12*FQ, 26*FS, 48*FS, 80*FS].map(v => v*B.depth);
+  let maxD = 0;
+  const wIdx = [], wDn = [];
+  const sbType = B.seabed[0], sbC = hex(B.seabed[1]), sbAmt = B.seabed[2];
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++){
+    const i = y*W+x;
+    if (T[i] !== 0) continue;
+    const dn = dist[i]; if (dn > maxD) maxD = dn;
+    wIdx.push(i); wDn.push(dn);
+    const d2 = dn + (fbm(x*0.05/FS, y*0.05/FS, sd+3)-0.5)*12*B.depth*FS;
+    let k = 0; while (k < TH.length-2 && d2 >= TH[k+1]) k++;
+    const f = clamp((d2 - TH[k])/(TH[k+1]-TH[k]), 0, 1);
+    let c = clamp((f-0.55)/0.45,0,1) > bay(x,y) ? WC[k+1] : WC[k];
+    if (d2 > TH[5]) c = WC[5];
+    const r = fbm(x*0.045/FQ, y*0.07/FQ, sd+5);
+    const nr = nearRock[i] || (rd[i] < 1e8 && false);
+    if (sbType === "kelp"){
+      if (dn > 10*FQ && dn < 70*FS && r > 0.7 - sbAmt*0.1){ const blob = vnoise(x*0.3/FQ, y*0.3/FQ, sd+6); if (blob > 0.56) c = mix(c, sbC, blob > 0.66 ? 0.6 : (bay(x,y) < 0.5 ? 0.42 : 0.12)); if (blob > 0.55 && hash2(x,y,sd+7) < 0.02) c = [130,120,58]; }
+    } else if (dn > 4 && dn < 34*B.depth*FS && (r > 0.66 - sbAmt*0.08 || (nr && r > 0.5))){
+      const a = (r > 0.7 || (nr && r > 0.55)) ? 0.42 : (bay(x,y) < 0.5 ? 0.42 : 0);
+      c = mix(c, sbC, a * (sbType === "grass" ? 1.1 : 1) * (1 - dn/(44*B.depth*FS)));
+    } else if (dn < 30*FS && r < 0.28) c = mix(c, WHITE, 0.1);
+    base[i] = pack(c);
+  }
+  const waterIdx = Int32Array.from(wIdx), waterDn = Float32Array.from(wDn);
+  const deepCap = Math.max(16, maxD - 6);
+
+  // ---- land colours ----
+  const vegC = B.veg.c.map(hex), backC = B.back.c.map(hex);
+  const pathC = B.path === "boardwalk" ? [[176,132,88],[148,106,68],[120,86,54]] : [[221,212,196],[189,178,160],[205,196,180]];
+  const rv = B.rock ? hex(B.rock.veg) : null;
+  const rh = i => Math.sqrt(Math.min(rd[i], 14));
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++){
+    const i = y*W+x, t = T[i]; if (t === 0) continue;
+    let c;
+    if (t === 1){
+      const ld = y - shore[x], hh = hash2(x,y,sd+8);
+      if (ld < 3 || (ld < 5 && bay(x,y) < (5-ld)/2.5)) c = col.wet;
+      else if (B.sandTex === "pebbles"){ const h2 = hash2(x>>1, y>>1, sd+9); c = h2 < 0.2 ? col.sandDark : h2 < 0.45 ? mix(col.sand, col.sandDark, 0.5) : h2 > 0.9 ? col.sandLight : col.sand; if (hh < 0.08) c = col.sandLight; }
+      else c = hh < 0.05 ? col.sandDark : hh > 0.975 ? col.sandLight : col.sand;
+      if (ld >= 5 && ld < 7 && hh < 0.18) c = mix(col.sand, col.wet, 0.5);
+    } else if (t === 2){
+      const st = B.rock.style;
+      const edge = rd[i] <= 1;
+      const L = (x>0&&y>0 ? rh(i-W-1) : 0) - (x<W-1&&y<H-1 ? rh(i+W+1) : 0);
+      const n = fbm(x*0.25, y*0.25, sd+30);
+      c = rockC[0];
+      if (st === "lava"){ c = n > 0.62 ? rockC[1] : n < 0.32 ? rockC[2] : rockC[0]; }
+      else if (st === "basalt"){ c = ((x + ((y>>1)&1)*2) % 4 === 0 || y % 3 === 0) ? mix(rockC[0], rockC[2], 0.4) : rockC[0]; if (L > 0.2) c = rockC[1]; else if (L < -0.2) c = rockC[2]; }
+      else if (st === "sandstone"){ const band = Math.floor(rd[i]*0.6 + n*3) % 2; c = band ? rockC[0] : mix(rockC[0], rockC[1], 0.6); if (L > 0.25) c = rockC[1]; else if (L < -0.25) c = rockC[2]; }
+      else if (st === "karst"){ c = vnoise(x*0.8, y*0.12, sd+33) > 0.7 ? [176,122,74] : n > 0.6 ? rockC[1] : rockC[0]; if (L < -0.2) c = rockC[2]; }
+      else if (st === "ironshore"){ c = hash2(x,y,sd+34) < 0.3 ? rockC[2] : n > 0.55 ? rockC[1] : rockC[0]; }
+      else { // granite / limestone
+        if (L > 0.22) c = rockC[1]; else if (L < -0.22) c = rockC[2];
+        if (Math.abs(vnoise(x*0.12, y*0.12, sd+35)-0.5) < 0.025) c = mix(c, rockC[2], 0.7);
+        if (B.rock.lichen && hash2(x,y,sd+36) < 0.03) c = [214,150,60];
+      }
+      const vegDepth = st === "karst" ? 3 : st === "limestone" ? 5 : st === "granite" ? 9 : 6;
+      if (rv && rd[i] > vegDepth && n > (st === "karst" ? 0.3 : 0.5) && st !== "ironshore") c = n > 0.62 ? mix(rv, WHITE, 0.15) : (hash2(x,y,sd+37) < 0.3 ? mix(rv, BLACK, 0.25) : rv);
+      if (edge) c = mix(rockC[2], BLACK, 0.2);
+    } else if (t === 3){
+      const st = B.veg.style;
+      const n = vnoise(x*0.5, y*0.5, sd+20) + hash2(x,y,sd+21)*0.25;
+      if (st === "dunegrass"){ c = (n > 0.7 && hash2(x,y,sd+22) > 0.3) ? vegC[Math.floor(hash2(x,y,sd+23)*3)] : col.sand; }
+      else if (st === "scrub" || st === "fynbos"){ c = n < 0.45 ? vegC[0] : n < 0.9 ? vegC[1] : vegC[2]; if (vnoise(x*0.3,y*0.3,sd+24) < 0.25) c = mix(col.sand, vegC[2], 0.3); if (st === "fynbos" && hash2(x,y,sd+25) < 0.04) c = hash2(x,y,9) < 0.5 ? [228,120,150] : [240,200,80]; }
+      else { c = n < 0.4 ? vegC[0] : n < 0.95 ? vegC[1] : vegC[2]; if (st === "naupaka" && hash2(x,y,sd+22) < 0.035) c = [245,241,230]; }
+    } else if (t === 4){
+      const st = B.back.style;
+      if (st === "lawn"){ c = Math.floor((x*0.35 + y)/6) % 2 ? backC[0] : backC[1]; if (hash2(x,y,sd+23) < 0.03) c = backC[2]; }
+      else if (st === "desert"){ c = hash2(x,y,sd+26) < 0.06 ? backC[1] : backC[0]; if (vnoise(x*0.4,y*0.4,sd+27) > 0.82 && hash2(x,y,sd+28) < 0.5) c = backC[2]; }
+      else if (st === "village"){ const n = vnoise(x*0.12,y*0.12,sd+29); c = n > 0.74 ? mix(backC[0], backC[2], 0.55) : (hash2(x,y,sd+29) < 0.07 ? backC[1] : backC[0]); if (n > 0.82 && hash2(x,y,sd+31) < 0.4) c = backC[2]; }
+      else { const n = vnoise(x*0.35, y*0.35, sd+30); c = n < 0.4 ? backC[2] : n < 0.75 ? backC[0] : backC[1]; }
+    } else {
+      const ry = y - pathY;
+      if (B.path === "boardwalk"){ c = (x % 3 === 0) ? pathC[1] : pathC[0]; if (ry === 0 || ry === pathH-1) c = pathC[2]; }
+      else { const row = Math.floor(ry/3), joint = (x + (row%2 ? 4 : 0)) % 8 === 0 || ry % 3 === 0; c = (ry === 0 || ry === pathH-1) ? pathC[1] : joint ? mix(pathC[0], pathC[1], 0.6) : pathC[0]; }
+    }
+    base[i] = pack(c);
+  }
+
+  // ---- layers & helpers ----
+  const over = new Uint32Array(N);    // structures over water/land (piers, villas, beached boats)
+  const canopy = new Uint32Array(N);  // tree crowns, drawn above moving things
+  const wshade = new Uint8Array(N);   // shadows cast on water
+  const occ = new Uint8Array(N);
+  const emitters = [];                // {x,y,kind,...}
+  const inB = (x,y) => x>=0 && y>=0 && x<W && y<H;
+  const bset = (x,y,c) => { x=Math.round(x); y=Math.round(y); if (inB(x,y)) base[y*W+x] = pack(c); };
+  const oset = (x,y,c) => { x=Math.round(x); y=Math.round(y); if (inB(x,y)) over[y*W+x] = pack(c); };
+  const cset = (x,y,c) => { x=Math.round(x); y=Math.round(y); if (inB(x,y)) canopy[y*W+x] = pack(c); };
+  const shadeAt = (x,y,a) => { x=Math.round(x); y=Math.round(y); if (!inB(x,y)) return; const i=y*W+x; if (T[i]===0) { wshade[i] = 1; return; } base[i] = pack(mix(unpack(base[i]), SHADOW, a)); };
+  const amt = TOD.amt;
+  const stamp = (grid, x0, y0, colors, setter=bset) => { for (let r=0;r<grid.length;r++) for (let c=0;c<grid[r].length;c++){ const ch = grid[r][c]; if (ch==='.') continue; const cc = colors[ch]; if (cc) setter(x0+c, y0+r, cc); } };
+  function freeRect(x0,y0,w,h,types,pad=1){
+    x0=Math.round(x0); y0=Math.round(y0);
+    if (x0<1||y0<1||x0+w>=W-1||y0+h>=H-1) return false;
+    for (let y=y0-pad;y<y0+h+pad;y++) for (let x=x0-pad;x<x0+w+pad;x++){ if (!inB(x,y)) return false; const i=y*W+x; if (occ[i] || !types.includes(T[i])) return false; }
+    return true;
+  }
+  const mark = (x0,y0,w,h) => { for (let y=Math.round(y0);y<Math.round(y0)+h;y++) for (let x=Math.round(x0);x<Math.round(x0)+w;x++) if (inB(x,y)) occ[y*W+x]=1; };
+  function placeOnSand(w,h,minLd,maxFromEnd,tries=60){
+    for (let k=0;k<tries;k++){
+      const x = Math.floor(R()*(W-w));
+      const top = shore[x] + minLd, bot = sandEnd[x] - maxFromEnd - h;
+      if (bot <= top) continue;
+      const y = Math.floor(top + R()*(bot-top));
+      if (freeRect(x,y,w,h,[1])){ mark(x,y,w,h); return [x,y]; }
+    }
+    return null;
+  }
+  const shadowRect = (x,y,w,h,k=1) => { for (let yy=0;yy<h;yy++) for (let xx=0;xx<w;xx++) shadeAt(x+xx+SV[0]*k, y+yy+SV[1]*k, amt*0.8); };
+  const roll = () => [R(), R(), R(), R()]; // pre-roll so time of day never changes the random sequence
+
+  // ---- people on towels ----
+  const LYING = [".HHH.",".KKK.","KUUUK","KKKKK",".BBB.",".K.K.",".K.K.",".K.K.",".K.K."];
+  function towel(x,y,fab){
+    const r = roll();
+    if (night) return;
+    for (let yy=0;yy<11;yy++) for (let xx=0;xx<5;xx++) bset(x+xx, y+yy, xx%2 ? fab[0] : fab[1]);
+    if (r[0] < 0.8){ const sk = SKIN[Math.floor(r[1]*SKIN.length)], suit = CLOTH[Math.floor(r[2]*CLOTH.length)];
+      stamp(LYING, x, y+1, { H: HAIR[Math.floor(r[3]*HAIR.length)], K: sk, U: r[3] < 0.5 ? suit : sk, B: suit }); }
+  }
+  function umbrella(cx, cy, r, fab, style){
+    const off = R()*6.28;
+    if (night){ const nc = fab ? mix(fab[0], BLACK, 0.2) : [150,116,66]; if (style === "straw") { for (let y=-r;y<=r;y++) for (let x=-r;x<=r;x++) if (x*x+y*y <= r*r) bset(cx+x, cy+y, (Math.floor(Math.hypot(x,y)*1.2)%2) ? [206,170,104] : [182,144,82]); return; } for (let y=-1;y<=1;y++) for (let x=-1;x<=1;x++) bset(cx+x, cy+y, nc); return; }
+    for (let y=-r;y<=r;y++) for (let x=-r;x<=r;x++) if (x*x+y*y <= r*r) shadeAt(cx+x+SV[0]*0.8, cy+y+SV[1]*0.8, amt);
+    for (let y=-r;y<=r;y++) for (let x=-r;x<=r;x++){
+      const d2 = x*x+y*y; if (d2 > r*r) continue;
+      let c;
+      if (style === "straw"){ const d = Math.sqrt(d2); c = (Math.floor(d*1.2) % 2) ? [206,170,104] : [182,144,82]; if (Math.floor((Math.atan2(y,x)+3.2)*r*0.9) % 3 === 0) c = mix(c, BLACK, 0.12); if (d < 1.2) c = [130,96,56]; }
+      else if (style === "solid"){ c = fab[0]; if (Math.floor(((Math.atan2(y,x)+off+12.56) % 6.283)/6.283*8) % 2) c = mix(fab[0], BLACK, 0.1); }
+      else { const k = Math.floor(((Math.atan2(y,x)+off+12.56) % 6.283)/6.283*8); c = k%2 ? fab[0] : fab[1]; }
+      if (d2 > (r-1)*(r-1)) c = mix(c, BLACK, 0.18); else if (x+y > r*0.3) c = mix(c, BLACK, 0.08);
+      bset(cx+x, cy+y, c);
+    }
+    if (style !== "straw") bset(cx, cy, [90,70,50]);
+  }
+  function lounger(x,y,c){ const r = roll(); for (let yy=0;yy<7;yy++) for (let xx=0;xx<3;xx++) shadeAt(x+xx+SV[0]*0.4, y+yy+SV[1]*0.4, amt*0.7);
+    for (let yy=0;yy<7;yy++) for (let xx=0;xx<3;xx++) bset(x+xx, y+yy, (xx===0||xx===2) ? [236,236,232] : (yy < 2 ? mix(c, WHITE, 0.3) : c));
+    if (!night && r[0] < 0.55){ const sk = SKIN[Math.floor(r[1]*SKIN.length)]; bset(x+1, y+1, HAIR[Math.floor(r[2]*HAIR.length)]); bset(x+1, y+2, sk); bset(x+1, y+3, CLOTH[Math.floor(r[3]*CLOTH.length)]); bset(x+1, y+4, sk); bset(x+1, y+5, sk); } }
+
+  // ================= STRUCTURES =================
+  const boats = [];           // moving / anchored boats
+  const villaLights = [];
+  const S = B.structs || {};
+
+  // pier
+  if (R() < (S.pier || 0)){
+    const x0 = Math.round(range(W*0.3, W*0.7)), w = 5;
+    const len = Math.min(Math.round(range(34, 60)*FS), Math.max(10, shoreAt(x0) - 8));
+    const y1 = Math.round(shoreAt(x0) + 4), y0 = Math.round(shoreAt(x0) - len);
+    for (let y=y0;y<y1;y++) for (let x=x0;x<x0+w;x++){ shadeAt(x+SV[0]*0.5+1, y+SV[1]*0.5+2, amt); }
+    for (let y=y0;y<y1;y++) for (let x=x0;x<x0+w;x++){ const c = y % 2 ? [168,124,82] : [150,108,70]; oset(x, y, (x===x0||x===x0+w-1) ? [118,84,54] : c); mark(x,y,1,1); }
+    for (let y=y0-6;y<y0;y++) for (let x=x0-5;x<x0+w+5;x++){ shadeAt(x+SV[0]*0.5+1, y+SV[1]*0.5+2, amt); }
+    for (let y=y0-6;y<y0;y++) for (let x=x0-5;x<x0+w+5;x++) oset(x, y, (y===y0-6||x===x0-5||x===x0+w+4) ? [118,84,54] : (y%2 ? [168,124,82] : [150,108,70]));
+    const types = bk === "caribbean" ? ["panga","sailboat","rowboat","catamaranMoored"] : ["rowboat","panga"];
+    for (let k=0;k<3;k++){ const side = k%2 ? 1 : -1, ty = pick(types), yy = y0 + 6 + k*12;
+      if (yy < y1 - 10) boats.push({ type: ty === "catamaranMoored" ? "catamaran" : ty, x: side < 0 ? x0 - 7 : x0 + w + 6, y: yy, ang: -Math.PI/2, anchored: true, ph: R()*6 }); }
+    villaLights.push({ x: x0, y: y0-6 }, { x: x0+w, y: y0-6 });
+  }
+
+  // overwater villas on a curving boardwalk
+  if (R() < (S.villas || 0)){
+    const x0 = range(W*0.3, W*0.7), dirX = R() < 0.5 ? -1 : 1;
+    const len = Math.min(shoreAt(x0) - 10, range(H*0.35, H*0.5));
+    const pts = [];
+    for (let t=0;t<=1;t+=1/len){ pts.push([x0 + dirX*Math.sin(t*Math.PI*0.6)*W*0.22, shoreAt(x0) + 3 - t*len]); }
+    for (const [px,py] of pts) for (let a=-1;a<=1;a++) for (let b=-1;b<=1;b++) shadeAt(px+a+SV[0]*0.5+1, py+b+SV[1]*0.5+1, amt);
+    for (const [px,py] of pts) for (let a=-1;a<=1;a++) oset(px+a, py, ((Math.round(py))%2) ? [176,132,86] : [156,114,72]);
+    let side = 1;
+    for (let k=Math.round(len*0.25); k<pts.length-4; k+=Math.round(range(15,19))){
+      const [px,py] = pts[k];
+      const vx = Math.round(px + side*9), vy = Math.round(py);
+      side = -side;
+      const ii = clamp(vy,0,H-1)*W + clamp(vx,0,W-1);
+      if (T[ii] !== 0) continue;
+      for (let y=-5;y<=5;y++) for (let x=-6;x<=6;x++) shadeAt(vx+x+SV[0]*0.6+1, vy+y+SV[1]*0.6+2, amt);
+      for (let a=Math.min(px,vx); a<=Math.max(px,vx); a++) oset(a, vy, [156,114,72]);
+      for (let y=-5;y<=5;y++) for (let x=-6;x<=6;x++) oset(vx+x, vy+y, (y+x)%2 ? [184,140,92] : [168,126,82]);
+      for (let y=1;y<=3;y++) for (let x=-4;x<=-1;x++) oset(vx+x*(-side)+(side>0?0:0), vy+y, [80,200,220]);
+      for (let y=-5;y<=0;y++) for (let x=-3;x<=5;x++){ const xx = side > 0 ? x : -x; const c = (Math.abs(y+2.5) < 0.6) ? [150,110,60] : (y + x) % 2 ? [198,160,96] : [180,142,82]; oset(vx+xx, vy+y, c); }
+      villaLights.push({ x: vx, y: vy+1 }, { x: vx + side*3, y: vy - 2 });
+    }
+    boats.push({ type: "seaplaneDock", x: pts[pts.length-1][0] + dirX*10, y: pts[pts.length-1][1] - 2, ang: Math.PI*(dirX>0?0:1), anchored: true, ph: 0, skip: R() > 0.5 });
+  }
+
+  // swim platform
+  if (R() < (S.platform || 0)){
+    for (let k=0;k<30;k++){ const x = Math.round(range(W*0.2,W*0.8)), y = Math.round(shoreAt(x) - range(14, 22)); const i = y*W+x; if (!inB(x,y) || T[i] !== 0 || nearRock[i]) continue;
+      for (let yy=0;yy<6;yy++) for (let xx=0;xx<6;xx++) shadeAt(x+xx+SV[0]*0.3+1, y+yy+SV[1]*0.3+1, amt);
+      for (let yy=0;yy<6;yy++) for (let xx=0;xx<6;xx++) oset(x+xx, y+yy, (xx===5||yy===5) ? [190,196,200] : [240,240,236]);
+      if (!night){ oset(x+1, y+1, SKIN[1]); oset(x+3, y+2, SKIN[3]); oset(x+3, y+3, CLOTH[0]); }
+      oset(x+2, y+6, [160,160,160]); break; }
+  }
+
+  // ocean rock pool carved into a headland
+  let oceanPool = null;
+  if (R() < (S.oceanPool || 0) && shapes.length){
+    const pw = 22, ph = 10;
+    for (let k=0;k<400 && !oceanPool;k++){
+      const x = Math.floor(R()*(W-pw)), y = Math.floor(R()*(H-ph));
+      let ok = true, nearW = false;
+      for (let yy=-1;yy<=ph && ok;yy++) for (let xx=-1;xx<=pw;xx++){ const i=(y+yy)*W+x+xx; if (!inB(x+xx,y+yy) || T[i]!==2) { ok=false; break; } if (dist[i] === 0 && rd[i] < 5) nearW = true; }
+      if (ok && nearW) oceanPool = { x, y, w: pw, h: ph };
+    }
+    if (oceanPool){ const { x, y, w, h } = oceanPool;
+      for (let yy=-1;yy<=h;yy++) for (let xx=-1;xx<=w;xx++) bset(x+xx, y+yy, [222,216,204]);
+      for (let yy=0;yy<h;yy++) for (let xx=0;xx<w;xx++) bset(x+xx, y+yy, (yy === 3 || yy === 6) && xx > 1 && xx < w-2 ? [60,140,170] : (hash2(xx,yy,3) < 0.08 ? [150,225,235] : [80,190,212]));
+    }
+  }
+
+  // lighthouse on a headland
+  let lighthouse = null;
+  if (R() < (S.lighthouse || 0)){
+    const heads = shapes.filter(s => s.kind === "head" || s.kind === "stack");
+    if (heads.length){ const h = heads[0];
+      for (let k=0;k<200;k++){ const x = Math.round(h.cx + (R()-0.5)*h.rx), y = Math.round(h.cy + (R()-0.5)*h.ry*0.8); if (inB(x,y) && T[y*W+x]===2 && rd[y*W+x] > 4){ lighthouse = { x, y }; break; } }
+    }
+    if (lighthouse){ const { x, y } = lighthouse;
+      for (let k=0;k<14;k++) for (let a=-1;a<=1;a++) shadeAt(x + SV[0]*k/3.5 + a, y + SV[1]*k/3.5, amt);
+      for (let yy=-3;yy<=3;yy++) for (let xx=-3;xx<=3;xx++){ const d = xx*xx+yy*yy; if (d > 10) continue; bset(x+xx, y+yy, d <= 2 ? [196,52,44] : d <= 5 ? [60,60,64] : [244,242,236]); }
+    }
+  }
+
+  // lifeguard tower + flags
+  let flags = [];
+  if (R() < (S.lifeguard || 0)){
+    const spot = placeOnSand(6, 6, 6, 4);
+    if (spot){ const [x,y] = spot; shadowRect(x, y, 6, 6, 1.6);
+      for (let yy=0;yy<6;yy++) for (let xx=0;xx<6;xx++) bset(x+xx, y+yy, yy < 3 ? [214,58,48] : [242,200,64]);
+      bset(x+2, y+4, SKIN[2]); bset(x+3, y+4, [214,58,48]);
+      const fx = x + 3; flags = [[fx - Math.round(range(24,40)), Math.round(shoreAt(fx-30) + 6)], [fx + Math.round(range(24,40)), Math.round(shoreAt(fx+30) + 6)]];
+    }
+  }
+
+  // beach bar
+  if (R() < (S.bar || 0)){
+    const spot = placeOnSand(18, 11, 12, 1);
+    if (spot){ const [x,y] = spot; shadowRect(x, y, 18, 11, 1.5);
+      for (let yy=0;yy<11;yy++) for (let xx=0;xx<18;xx++){ const c = yy === 5 ? [150,110,60] : (xx + (yy<5?0:1)) % 2 ? [204,166,98] : [184,146,84]; bset(x+xx, y+yy, c); }
+      for (let xx=1;xx<18;xx+=3){ bset(x+xx, y+12, [120,86,54]); villaLights.push({ x: x+xx, y: y-1, string: true }); }
+    }
+  }
+
+  // ================= PROPS =================
+  const Pr = B.props || {};
+  // beached catamaran
+  if (R() < (Pr.beachedCat || 0)){
+    const hl = 26, gap = 7, hw = 3;
+    for (let k=0;k<40;k++){
+      const x = Math.floor(W*0.15 + R()*W*0.7), y = Math.round(shore[x] + 1);
+      if (freeRect(x,y,gap+hw*2,hl,[1])){ mark(x,y,gap+hw*2,hl);
+        for (const hx of [x, x+gap+hw]) shadowRect(hx, y+2, hw, hl-2, 0.5);
+        for (const hx of [x, x+gap+hw]) for (let yy=0;yy<hl;yy++) for (let xx=0;xx<hw;xx++){ if (yy < 2 && (xx===0 || xx===hw-1)) continue; bset(hx+xx, y+yy, xx===hw-1 ? [200,204,210] : [244,244,240]); }
+        for (let yy=4; yy<14; yy++) for (let xx=x+hw; xx<x+hw+gap; xx++) bset(xx, y+yy, (xx+yy)%2 ? [70,82,92] : [104,118,128]);
+        for (let yy=14; yy<21; yy++) for (let xx=x+hw; xx<x+hw+gap; xx++) bset(xx, y+yy, [233,230,223]);
+        break; }
+    }
+  }
+  // beached boats (longtails / pangas), bows into the water
+  for (const [key, ty] of [["longtailsBeached","longtail"],["pangasBeached","panga"]]){
+    const n = cnt(Pr[key]);
+    for (let k=0;k<n;k++){ const x = Math.round(range(W*0.08, W*0.92)); const y = Math.round(shoreAt(x) + 2);
+      if (!freeRect(x-3, y-4, 7, 14, [1,0], 0)) { R(); continue; }
+      mark(x-3, y-4, 7, 14);
+      boats.push({ type: ty, x, y: y + 2, ang: -Math.PI/2 + range(-0.25, 0.25), anchored: true, beached: true, ph: R()*6 }); }
+  }
+  // board rack
+  if (R() < (Pr.rack || 0)){
+    const nb = 4 + Math.floor(R()*4), bw = 3, bl = 15, spot = placeOnSand(nb*4, bl, 8, 2);
+    if (spot) for (let b=0;b<nb;b++){ const c = pick(CLOTH); shadowRect(spot[0]+b*4, spot[1], bw, bl, 0.3);
+      for (let yy=0;yy<bl;yy++) for (let xx=0;xx<bw;xx++){ if ((yy===0||yy===bl-1) && (xx===0||xx===bw-1)) continue; bset(spot[0]+b*4+xx, spot[1]+yy, xx===0 ? mix(c,WHITE,0.35) : c); } }
+  }
+  // umbrellas (random colourful) with towels
+  for (let u=0, n=cnt(Pr.umbrellas); u<n; u++){
+    const r = Math.round(range(5, 7)), spot = placeOnSand(r*2+1, r*2+1, 8, 2); if (!spot) continue;
+    const cx = spot[0]+r, cy = spot[1]+r, f1 = pick(FABRIC), f2 = pick(FABRIC);
+    const tx = cx + r - 2, ty = cy - 2;
+    if (freeRect(tx, ty, 5, 11, [1])) { mark(tx,ty,5,11); towel(tx, ty, f2); }
+    umbrella(cx, cy, r, f1, "stripe");
+  }
+  // palapas (straw umbrellas) in a loose row with loungers
+  if (Pr.palapas){
+    const n = cnt(Pr.palapas), rowLd = range(10, 16);
+    let x = range(10, 40);
+    for (let k=0;k<n*2 && x < W-12;k++){
+      const r = 5, cy = Math.round(shoreAt(x) + rowLd + r + range(-2,2)), cx = Math.round(x);
+      if (cy + 10 < sandEnd[clamp(cx,0,W-1)] && freeRect(cx-r, cy-r, 2*r+1, 2*r+9, [1], 0)){
+        mark(cx-r, cy-r, 2*r+1, 2*r+9);
+        const lc = pick(CLOTH); lounger(cx-4, cy+2, lc); lounger(cx+1, cy+2, lc);
+        umbrella(cx, cy, r, null, "straw");
+      } else { R(); }
+      x += range(16, 30);
+    }
+  }
+  // lido: neat rows of matching umbrellas and loungers
+  if (Pr.lido){
+    const blocks = [];
+    let x = range(6, 20);
+    while (x < W - 30){ const w = range(40, 90); blocks.push([x, Math.min(W-6, x+w), pick(FABRIC), pick(["solid","stripe"])]); x += w + range(10, 30); }
+    for (const [x0, x1, fab, style] of blocks){
+      for (let row=0; row<4; row++){
+        for (let xx=x0; xx<x1; xx+=10){
+          const cx = Math.round(xx), cy = Math.round(shoreAt(cx) + 9 + row*11);
+          if (cy + 10 >= sandEnd[clamp(cx,0,W-1)]) continue;
+          if (!freeRect(cx-4, cy-4, 9, 12, [1], 0)) continue;
+          mark(cx-4, cy-4, 9, 12);
+          lounger(cx-3, cy+1, fab[0]); lounger(cx+1, cy+1, fab[0]);
+          umbrella(cx, cy, 4, fab, style);
+        }
+      }
+    }
+  }
+  for (let k=0, n=cnt(Pr.towels); k<n; k++){ const spot = placeOnSand(5, 11, 7, 1); if (spot) towel(spot[0], spot[1], pick(FABRIC)); }
+  for (let k=0, n=cnt(Pr.loungers); k<n; k++){ const spot = placeOnSand(8, 8, 8, 2); if (spot){ const c = pick(CLOTH); lounger(spot[0], spot[1], c); lounger(spot[0]+4, spot[1], c); } }
+  for (let k=0, n=cnt(Pr.chairs); k<n; k++){ const spot = placeOnSand(4, 8, 8, 1); if (!spot) continue; const fab = pick(FABRIC); shadowRect(spot[0], spot[1], 4, 8, 0.5);
+    for (let yy=0;yy<8;yy++) for (let xx=0;xx<4;xx++) bset(spot[0]+xx, spot[1]+yy, (xx===0||xx===3) ? [235,235,230] : (yy%2 ? fab[0] : fab[1])); }
+  for (let k=0, n=cnt(Pr.castles); k<n; k++){ const w = 7, spot = placeOnSand(w, w, 4, 6); if (!spot) continue; const cx = spot[0]+3.5, cy = spot[1]+3.5;
+    for (let y=-4;y<4;y++) for (let x=-4;x<4;x++){ const d = Math.hypot(x+0.5,y+0.5); if (d > 2.6 && d <= 3.6) bset(cx+x, cy+y, col.wet); else if (d < 1.8) bset(cx+x, cy+y, (Math.abs(x)+Math.abs(y)) < 1 ? col.sandLight : col.sandDark); } }
+  for (let k=0, n=cnt(Pr.surfboards); k<n; k++){ const spot = placeOnSand(3, 9, 8, 2); if (!spot) continue; const c = pick(CLOTH); for (let yy=0;yy<9;yy++) for (let xx=0;xx<3;xx++){ if ((yy===0||yy===8)&&(xx!==1)) continue; bset(spot[0]+xx, spot[1]+yy, xx===1 && yy>1 && yy<7 ? mix(c,WHITE,0.4) : c); } }
+  for (let k=0, n=cnt(Pr.hammocks); k<n; k++){ const spot = placeOnSand(10, 4, 12, 1); if (!spot) continue; const c = pick(FABRIC); for (let xx=0;xx<10;xx++) for (let yy=1;yy<3;yy++) bset(spot[0]+xx, spot[1]+yy, xx<2||xx>7 ? [120,90,60] : (xx%2 ? c[0] : c[1])); }
+  // driftwood
+  for (let k=0, n=cnt(Pr.driftwood); k<n; k++){
+    const len = range(6, 18), w = range(1.2, 2.4), a = range(-0.6, 0.6) + (R()<0.5 ? 0 : Math.PI/2*0.3);
+    const x = range(10, W-10), y = shoreAt(x) + range(H*0.08, H*B.sandFrac);
+    const ca = Math.cos(a), sa = Math.sin(a);
+    if (!inB(Math.round(x), Math.round(y)) || T[Math.round(y)*W+Math.round(x)] !== 1) continue;
+    for (let u=-len/2; u<=len/2; u+=0.5) for (let v=-w/2; v<=w/2; v+=0.5) shadeAt(x+ca*u-sa*v+SV[0]*0.3, y+sa*u+ca*v+SV[1]*0.3, amt*0.8);
+    for (let u=-len/2; u<=len/2; u+=0.5) for (let v=-w/2; v<=w/2; v+=0.5){ const end = Math.abs(u) > len/2-1; bset(x+ca*u-sa*v, y+sa*u+ca*v, end ? [150,140,124] : v > 0 ? [176,168,152] : [214,206,190]); }
+  }
+  // fire pits
+  const firepits = [];
+  for (let k=0, n=cnt(Pr.firepits); k<n; k++){ const spot = placeOnSand(9, 9, 14, 3); if (!spot) continue; const cx = spot[0]+4, cy = spot[1]+4; const r = roll();
+    for (let y=-3;y<=3;y++) for (let x=-3;x<=3;x++){ const d = x*x+y*y; if (d >= 6 && d <= 10) bset(cx+x, cy+y, hash2(x,y,4) < 0.5 ? [120,116,110] : [150,146,140]); else if (d < 6) bset(cx+x, cy+y, [60,52,46]); }
+    if (lightsOn){ for (let j=0;j<4;j++){ const a = j*1.57 + r[0]; bset(cx + Math.cos(a)*5.5, cy + Math.sin(a)*5.5, SKIN[j%5]); } firepits.push([cx,cy]); } }
+  // starfish
+  for (let k=0, n=cnt(Pr.starfish)*6; k<n; k++){ const x = Math.round(range(4,W-4)); const y = Math.round(shoreAt(x) + range(0.5, 3)); if (!inB(x,y) || T[y*W+x] !== 1) continue; const c = R() < 0.5 ? [214,96,52] : [150,70,140]; bset(x,y,c); bset(x-1,y,c); bset(x+1,y,c); bset(x,y-1,c); bset(x,y+1,c); }
+  // flags
+  for (const [fx,fy] of flags){ if (!inB(fx,fy)) continue; bset(fx, fy, [90,90,90]); bset(fx, fy+1, [90,90,90]); }
+  // hibiscus
+  for (let k=0, n=cnt(Pr.hibiscus); k<n; k++){
+    const x = Math.floor(R()*W), r = Math.round(range(2.5, 4.5)), y = Math.round(vegEnd[x] + r + 2 + R()*Math.max(1, pathY - vegEnd[x] - 2*r - 4));
+    if (y + r >= pathY) continue;
+    const fl = pick([[226,62,74],[245,180,60],[242,120,170]]);
+    for (let yy=-r;yy<=r;yy++) for (let xx=-r;xx<=r;xx++) if (xx*xx+yy*yy<=r*r) shadeAt(x+xx+SV[0]*0.5, y+yy+SV[1]*0.5, amt*0.8);
+    for (let yy=-r;yy<=r;yy++) for (let xx=-r;xx<=r;xx++){ if (xx*xx+yy*yy>r*r) continue; const h = hash2(x+xx,y+yy,sd+40); bset(x+xx, y+yy, h < 0.12 ? fl : h < 0.55 ? vegC[0] : vegC[1]); }
+  }
+  // tiki torches along the path
+  const torches = [];
+  if (Pr.torches){ for (let x = Math.round(range(10, 30)); x < W; x += 34){ const y = pathY - 2; if (inB(x,y) && T[y*W+x] === 4){ torches.push([x,y]); bset(x,y,[90,60,34]); bset(x,y-1,[90,60,34]); } } }
+
+  // ================= VILLAGES =================
+  if (B.back.style === "village"){
+    const style = B.back.house;
+    const vx0 = R() < 0.5 ? -8 : W*0.28, vx1 = vx0 + W*0.8;
+    const houses = [];
+    for (let row=0; row<40; row++){
+      let x = vx0 + range(0, 6), any = false;
+      while (x < vx1){
+        const w = Math.round(range(6, 13)*FQ), h = Math.round(range(6, 9)*FQ);
+        const hx = Math.round(x), xi = clamp(hx,0,W-1);
+        const y = Math.round(vegEnd[xi] + 3 + row*11*FQ + range(-1, 1));
+        x += w + range(1, 4)*FQ;
+        if (y < H) any = true;
+        if (vnoise(xi*0.025, y*0.025, sd+60) < 0.3) continue;
+        houses.push([hx, y, w, h]);
+      }
+      if (!any) break;
+    }
+    for (const [x, y, w, h] of houses){
+      if (!freeRect(x, y, w, h, [4], 0)) continue;
+      mark(x, y, w, h);
+      shadowRect(x, y, w, h, 0.45);
+      const r = roll();
+      for (let yy=0;yy<h;yy++) for (let xx=0;xx<w;xx++){
+        let c;
+        if (style === "cyclades"){ c = (yy === h-1 || xx === w-1) ? [208,204,196] : [248,246,240]; if ((yy === 0 || xx === 0) && r[0] < 0.5) c = [232,230,224]; }
+        else { if (r[0] < 0.65){ const ridge = w >= h ? Math.abs(yy - (h-1)/2) < 0.6 : Math.abs(xx - (w-1)/2) < 0.6; const half = w >= h ? yy < h/2 : xx < w/2; c = ridge ? [226,140,96] : half ? ((w>=h ? xx : yy) % 2 ? [196,98,64] : [182,88,58]) : ((w>=h ? xx : yy) % 2 ? [168,80,52] : [156,72,48]); }
+          else c = (yy === h-1 || xx === w-1) ? mix(pick2(r[1]), BLACK, 0.15) : pick2(r[1]); }
+        bset(x+xx, y+yy, c);
+      }
+      if (style === "cyclades" && r[1] < 0.25){ const dr = Math.min(w,h)/2 - 0.5, dcx = x + w/2 - 0.5, dcy = y + h/2 - 0.5;
+        for (let yy=-dr;yy<=dr;yy++) for (let xx=-dr;xx<=dr;xx++){ const d = xx*xx+yy*yy; if (d <= dr*dr) bset(dcx+xx, dcy+yy, (xx+yy < -dr*0.4) ? [96,150,224] : [44,96,182]); } }
+      if (style === "cyclades" && r[2] < 0.4){ bset(x + Math.floor(r[3]*w), y + h, [44,96,182]); }
+      if (r[2] > 0.7) for (let j=0;j<3;j++) bset(x - 1 + j, y + h + 1, [214,60,140]);
+      villaLights.push({ x: x + Math.floor(w/2), y: y + h, window: true, on: r[3] < 0.6 });
+    }
+    function pick2(v){ return [[240,212,150],[236,186,160],[250,238,214],[214,160,120]][Math.floor(v*4)]; }
+  }
+
+  // ================= TREES =================
+  const palms = [];
+  const TB = B.trees || {};
+  const TS = Math.min(1.5, FQ);
+  function treeShadow(pix, h){ const seen = new Set(); for (const [x,y] of pix){ const X = Math.round(x+SV[0]*h), Y = Math.round(y+SV[1]*h), k = Y*W+X; if (seen.has(k)) continue; seen.add(k); shadeAt(X, Y, amt); } }
+  function broadTree(cx, cy, r, cols){
+    const pix = []; const ph = R()*6.28;
+    for (let y=-r-1;y<=r+1;y++) for (let x=-r-1;x<=r+1;x++){ const a = Math.atan2(y,x), d = Math.hypot(x,y); if (d < r*(0.82 + 0.22*Math.sin(a*5+ph)*Math.cos(a*3))) pix.push([cx+x, cy+y, x, y]); }
+    treeShadow(pix, 1.3 + r*0.12);
+    for (const [X,Y,x,y] of pix){ const l = (x+y)/r; let c = l < -0.5 ? cols[2] : l > 0.55 ? cols[0] : cols[1]; if (vnoise(X*0.5, Y*0.5, sd+70) > 0.68) c = mix(c, cols[2], 0.6); if (vnoise(X*0.5, Y*0.5, sd+71) < 0.2) c = mix(c, cols[0], 0.6); cset(X, Y, c); }
+  }
+  function conifer(cx, cy, r, cols){
+    const pix = [], k = 9 + Math.floor(R()*4), ph = R()*6.28;
+    for (let y=-r-1;y<=r+1;y++) for (let x=-r-1;x<=r+1;x++){ const a = Math.atan2(y,x), d = Math.hypot(x,y); const spike = Math.pow(Math.abs(Math.cos((a+ph)*k/2)), 3); if (d < r*(0.5 + 0.5*spike) || d < 1.5) pix.push([cx+x, cy+y, x, y, d]); }
+    treeShadow(pix, 2 + r*0.25);
+    for (const [X,Y,x,y,d] of pix){ const l = (x+y)/r; let c = d < r*0.3 ? cols[0] : l < -0.3 ? cols[2] : l > 0.4 ? cols[0] : cols[1]; if ((Math.round(d) % 3 === 0) && d > 1) c = mix(c, cols[0], 0.5); cset(X, Y, c); }
+  }
+  function upine(cx, cy, r){
+    const cols = [[38,66,40],[54,90,52],[78,118,66]], pix = [];
+    for (let y=-r-1;y<=r+1;y++) for (let x=-r-1;x<=r+1;x++){ const a = Math.atan2(y,x), d = Math.hypot(x,y); if (d < r*(0.88 + 0.12*vnoise(a*3+cx, 0, sd+72))) pix.push([cx+x, cy+y, x, y]); }
+    treeShadow(pix, 2.2);
+    for (const [X,Y,x,y] of pix){ const n = vnoise(X*0.6, Y*0.6, sd+73); let c = n > 0.62 ? cols[2] : n < 0.3 ? cols[0] : cols[1]; if ((x+y)/r > 0.6) c = mix(c, cols[0], 0.5); cset(X, Y, c); }
+  }
+  function cypress(cx, cy){ const pix = []; for (let y=-2;y<=2;y++) for (let x=-2;x<=2;x++) if (x*x+y*y <= 5) pix.push([cx+x, cy+y, x, y]); treeShadow(pix, 4);
+    for (const [X,Y,x,y] of pix) cset(X, Y, x+y < 0 ? [60,92,52] : [34,60,36]); }
+  function cactus(cx, cy){
+    const arms = 2 + Math.floor(R()*3), pix = [[cx,cy],[cx+1,cy],[cx,cy+1],[cx+1,cy+1]];
+    for (let j=0;j<arms;j++){ const a = R()*6.28, l = 3 + Math.floor(R()*3); for (let k=1;k<=l;k++) pix.push([Math.round(cx + Math.cos(a)*k), Math.round(cy + Math.sin(a)*k)]); }
+    const sh = []; for (const [x,y] of pix) for (let a=-1;a<=0;a++) sh.push([x+a,y]); treeShadow(sh, 3.5);
+    for (const [x,y] of pix){ cset(x, y, [92,132,72]); cset(x-1, y, [70,108,60]); }
+    cset(cx, cy, [130,170,96]);
+  }
+  function addPalm(x, y, big=1){ const n = 7 + Math.floor(R()*4), L = range(9, 14)*big*TS, rot = R()*6.28;
+    const fr = []; for (let f=0; f<n; f++) fr.push({ a: rot + f/n*6.28 + (R()-0.5)*0.4, L: L*(0.8+R()*0.35), dead: R() < 0.1 });
+    palms.push({ x, y, fr, ph: R()*6.28, h: 1.4 + R()*0.8 }); }
+  function plantTree(type, x, y){
+    const i = clamp(Math.round(y),0,H-1)*W + clamp(Math.round(x),0,W-1);
+    if (T[i] === 0 || T[i] === 5 || occ[i]) { R(); R(); return; }
+    if (type === "palm") addPalm(Math.round(x), Math.round(y));
+    else if (type === "broad") broadTree(Math.round(x), Math.round(y), Math.round(range(4, 8)*TS), (TB.broad || ["#2f6a3a","#3f8a48","#64a858"]).map(hex));
+    else if (type === "conifer") conifer(Math.round(x), Math.round(y), Math.round(range(4, 8)*TS), (TB.conifer || ["#1f3a28","#2b4d32","#3d6440"]).map(hex));
+    else if (type === "upine") upine(Math.round(x), Math.round(y), Math.round(range(6, 10)*TS));
+    else if (type === "cypress") cypress(Math.round(x), Math.round(y));
+    else if (type === "bush") broadTree(Math.round(x), Math.round(y), Math.round(range(2, 3.6)*TS), (TB.bush || ["#56603a","#6c7848","#8e9660"]).map(hex));
+    else if (type === "cactus") cactus(Math.round(x), Math.round(y));
+  }
+  if (TB.edge){ const [type, dens] = TB.edge; for (let k=0, n=cnt(dens); k<n; k++){ const x = R()*W; plantTree(type, x, sandEnd[clamp(Math.round(x),0,W-1)] + (R()-0.6)*14); } }
+  if (TB.back){
+    const area = (W*H)/(320*180);
+    const backTop = x => vegEnd[clamp(Math.round(x),0,W-1)];
+    const items = [];
+    for (const [type, dens] of TB.back){ const n = Math.round(dens*area*(0.7+R()*0.6)); for (let k=0;k<n;k++){ const x = R()*W; const top = backTop(x); items.push([type, x, top + R()*(H - top + 6)]); } }
+    items.sort((a,b) => a[2]-b[2]);
+    for (const [type,x,y] of items) plantTree(type, x, y);
+  }
+  // rock vegetation trees (karst towers & headlands get a few)
+  if (bk === "krabi" || bk === "caribbean" || bk === "seychelles") for (const sh of shapes) if (sh.rx > 9) for (let k=0;k<Math.round(sh.rx/5);k++){ const x = sh.cx + (R()-0.5)*sh.rx, y = sh.cy + (R()-0.5)*sh.ry; const i = clamp(Math.round(y),0,H-1)*W+clamp(Math.round(x),0,W-1); if (T[i]===2 && rd[i] > 3) broadTree(Math.round(x), Math.round(y), Math.round(range(3,6)), (TB.broad || ["#2f6a3a","#3f8a48","#64a858"]).map(hex)); else { R(); R(); } }
+
+  function palmPixels(pl, sway, fn){
+    for (const f of pl.fr){
+      const a = f.a + sway, ca = Math.cos(a), sa = Math.sin(a);
+      for (let r=0; r<=f.L; r+=0.5){
+        const w = Math.sin(Math.PI*Math.min(1, r/f.L))*f.L*0.17 + 0.4, bend = (r/f.L)*(r/f.L)*1.5;
+        for (let q=-w; q<=w; q+=0.7) fn(Math.round(pl.x + ca*r - sa*q), Math.round(pl.y + sa*r*0.92 + ca*q + bend), r/f.L, q, f.dead, r);
+      }
+    }
+  }
+  for (const pl of palms){
+    const ox = SV[0]*pl.h*2.2, oy = SV[1]*pl.h*2.2, steps = Math.round(Math.hypot(ox,oy));
+    for (let k=0;k<steps;k++) shadeAt(pl.x + ox*k/steps, pl.y + oy*k/steps, amt);
+    const seen = new Set();
+    palmPixels(pl, 0, (x,y) => { const X = x+Math.round(ox), Y = y+Math.round(oy), key = Y*W+X; if (seen.has(key)) return; seen.add(key); shadeAt(X, Y, amt); });
+  }
+
+  // ================= MOVING THINGS =================
+  function findWater(dmin, dmax, near, tries=300){
+    for (let k=0;k<tries;k++){
+      let x, y;
+      if (near){ x = near[0] + (R()-0.5)*near[2]*2; y = near[1] + (R()-0.5)*near[2]*1.6; } else { x = R()*W; y = R()*H; }
+      x = Math.floor(x); y = Math.floor(y);
+      if (x<2||y<2||x>=W-2||y>=H-2) continue;
+      const i = y*W+x; if (T[i] !== 0) continue;
+      if (dist[i] >= dmin && dist[i] <= dmax) return [x,y];
+    }
+    return null;
+  }
+  const rockNear = shapes.length ? (() => { const sh = shapes[Math.floor(R()*shapes.length)]; return [sh.cx, sh.cy, sh.rx*1.6 + 6]; })() : null;
+  const A = B.animals || {}, Bo = B.boats || {}, Pe = B.people || {};
+
+  // boats
+  const MOVING = { canoe:[1,[6,10],[24,40]], catamaran:[.85,[4,7],[40,70]], sup:[1,[1.5,3.5],[10,30]], kayak:[1,[2,4],[8,30]], yacht:[.3,[5,8],[30,70]], sailboat:[.5,[3,6],[24,70]], rowboat:[.4,[1.5,2.5],[8,26]], jetski:[1,[16,24],[16,50]], longtail:[.8,[6,10],[14,50]], seaplane:[.4,[6,9],[30,60]], dhoni:[.7,[4,7],[24,60]], trawler:[.8,[3,5],[40,80]], rib:[1,[8,12],[10,30]], panga:[.7,[6,10],[14,50]], caique:[.6,[3,6],[14,50]] };
+  for (const ty in Bo){
+    const n = cnt(Bo[ty]);
+    for (let k=0;k<n;k++){
+      const spec = MOVING[ty]; if (!spec) continue;
+      const moving = R() < spec[0];
+      const d = Math.min(deepCap, range(spec[2][0], spec[2][1])*FS);
+      const dir = R() < 0.5 ? -1 : 1, x0 = R()*W;
+      const b = { type: ty, d, ph: R()*6.28, c1: pick(CLOTH), c2: pick(CLOTH), c3: pick(CLOTH), people: [pick(CLOTH),pick(CLOTH),pick(CLOTH),pick(CLOTH),pick(CLOTH),pick(CLOTH)], skin: pick(SKIN) };
+      if (moving){ b.x0 = x0; b.vx = dir*range(spec[1][0], spec[1][1]); b.ang = dir > 0 ? 0 : Math.PI; }
+      else { const pt = findWater(spec[2][0]*FS, Math.min(deepCap, spec[2][1]*FS)); if (!pt) continue; b.x = pt[0]; b.y = pt[1]; b.anchored = true; b.ang = range(-0.4,0.4) + (R()<0.5 ? 0 : Math.PI); }
+      boats.push(b);
+    }
+  }
+  for (const b of boats){ if (!b.c1){ b.c1 = pick(CLOTH); b.c2 = pick(CLOTH); b.c3 = pick(CLOTH); b.people = [pick(CLOTH),pick(CLOTH),pick(CLOTH)]; b.skin = pick(SKIN); } }
+
+  // whales
+  const whales = [];
+  const WHALE_KINDS = {
+    humpback: { L:22, B:6.5, c:[38,49,59], hi:[70,84,96], fin:9, finC:[205,214,216], fluke:true, period:[15,23], blow:"bush" },
+    gray:     { L:20, B:6, c:[112,118,122], hi:[150,156,160], fin:3, finC:[112,118,122], fluke:true, period:[12,18], blow:"heart", mottle:true },
+    right:    { L:22, B:8, c:[26,28,34], hi:[52,56,64], fin:4, finC:[26,28,34], fluke:true, period:[16,24], blow:"v", callus:true },
+    orca:     { L:14, B:4.5, c:[18,20,26], hi:[40,44,52], fin:3, finC:[18,20,26], fluke:false, period:[6,9], blow:"small", orca:true },
+  };
+  const addWhale = (kind, n, calfP=0.4) => {
+    const K = WHALE_KINDS[kind];
+    for (let k=0;k<n;k++){
+      const d = Math.min(deepCap, range(kind === "orca" ? 28 : 40, kind === "orca" ? 60 : 78)*FS);
+      const w = { K, kind, x0: R()*W*2, vx: (R()<0.5?-1:1)*range(2, 4.5)*(kind === "orca" ? 2 : 1), d, size: range(0.9, 1.2), period: range(K.period[0], K.period[1]), ph: R()*20, breacher: kind === "humpback" && R() < 0.35, still: pick([0.1, 0.2, 0.45, 0.45]) };
+      whales.push(w);
+      if (kind === "orca"){ const pod = 2 + Math.floor(R()*3); for (let j=0;j<pod;j++) whales.push(Object.assign({}, w, { x0: w.x0 + range(-20,20), d: w.d + range(-6,6), size: range(0.6, 1.1), ph: w.ph + range(0,1.5), still: pick([0.1, 0.2, 0.25]) })); }
+      else if (R() < calfP) whales.push(Object.assign({}, w, { x0: w.x0 - 18*Math.sign(w.vx), d: Math.max(16, d - 7), size: w.size*0.55, ph: w.ph + 1.2, breacher: false, calf: true, still: 0.15 }));
+    }
+  };
+  if (opts.whales !== false){
+    if (A.whale){ const [kind, lo, hi] = A.whale; addWhale(kind, lo + Math.floor(R()*(hi-lo+1))); }
+    if (A.grayWhale && R() < A.grayWhale) addWhale("gray", 1 + Math.floor(R()*2), 0.7);
+  } else { R(); R(); }
+  const pod = R() < (A.dolphins || 0) ? { x0: R()*W, vx: (R()<0.5?-1:1)*range(9,14), d: Math.min(deepCap, range(30, 50)*FS), n: 3 + Math.floor(R()*4), ph: R()*5 } : null;
+  const critters = [];
+  const addCritter = (kind, n, dmin, dmax, near) => { for (let k=0;k<n;k++){ const pt = (near && findWater(dmin, dmax, near)) || findWater(dmin, dmax); if (pt) critters.push({ kind, x: pt[0], y: pt[1], r: range(3, 9), w: (R()<0.5?-1:1)*range(0.12, 0.3), ph: R()*6.28 }); } };
+  addCritter("turtle", between(A.turtles), 5, 26*FS, rockNear);
+  addCritter("manta", between(A.mantas), 12*FS, 60*FS);
+  addCritter("shark", between(A.sharks), 4, 22*FS);
+  addCritter("ray", between(A.rays), 3, 14*FQ);
+  for (let k=0, n=cnt(A.fish); k<n; k++){ const pt = findWater(6, 40, rockNear); if (pt) critters.push({ kind:"school", x: pt[0], y: pt[1], r: range(4, 10), w: range(0.3, 0.6)*(R()<0.5?-1:1), ph: R()*6.28, n: 10 + Math.floor(R()*12) }); }
+  // hauled-out seals / sea lions on rocks or sand
+  const pinnipeds = [];
+  for (const [key, kind] of [["seals","seal"],["sealions","sealion"]]){
+    const n = between(A[key]);
+    for (let k=0;k<n;k++){
+      let spot = null;
+      for (let j=0;j<200;j++){ const x = Math.floor(R()*W), y = Math.floor(R()*H), i = y*W+x; if (T[i] === 2 && rd[i] > 1.5 && rd[i] < 6) { spot = [x,y,"rock"]; break; } }
+      if (!spot || R() < 0.3){ const pt = findWater(4, 30); if (pt) spot = [pt[0], pt[1], "water"]; }
+      if (spot) pinnipeds.push({ kind, x: spot[0], y: spot[1], on: spot[2], ph: R()*6.28, dir: R()<0.5?-1:1 });
+    }
+  }
+  // penguins on sand and rocks, some swimming
+  const penguins = [];
+  for (let k=0, n=cnt(Pr.penguins); k<n; k++){
+    const g = R(); let x, y;
+    if (g < 0.75){ x = range(W*0.1, W*0.9); y = shoreAt(x) + range(-1, H*0.12); } else { const pt = findWater(3, 25); if (!pt) continue; [x,y] = pt; }
+    penguins.push({ x, y, ph: R()*6.28, vx: (R()-0.5)*1.2, swim: g >= 0.75 });
+  }
+  const tortoises = [];
+  for (let k=0, n=cnt(Pr.tortoises); k<n; k++){ const x = range(W*0.1,W*0.9); tortoises.push({ x, y: sandEnd[clamp(Math.round(x),0,W-1)] - range(3, 12), vx: (R()-0.5)*0.4, ph: R()*6 }); }
+  const crabs = [];
+  for (let k=0, n=cnt(3); k<n; k++){ const x = range(5, W-5); crabs.push({ x, off: range(4, 10), ph: R()*6.28, c: R()<0.5 ? [214,90,52] : [230,150,70] }); }
+
+  // people
+  const swimmers = [], snorkelers = [], surfers = [], walkers = [];
+  for (let k=0, n=cnt(Pe.swimmers); k<n; k++){ const pt = findWater(2, 16*FQ); if (pt) swimmers.push({ x: pt[0], y: pt[1], ph: R()*6.28, hair: pick(HAIR), skin: pick(SKIN), board: R() < 0.3 ? pick(CLOTH) : null, vis: R() }); }
+  for (let k=0, n=cnt(Pe.snorkelers); k<n; k++){ const pt = findWater(4, 22, rockNear) || findWater(6, 20); if (pt) snorkelers.push({ x: pt[0], y: pt[1], ph: R()*6.28, drift: (R()-0.5)*0.8, suit: pick(CLOTH), skin: pick(SKIN), vis: R() }); }
+  for (let k=0, n=cnt(Pe.surfers); k<n; k++) surfers.push({ x0: R()*W, ph: R()*30, board: pick(CLOTH), suit: R() < 0.7 ? [24,26,32] : pick(CLOTH), skin: pick(SKIN), hair: pick(HAIR), ride: R() < 0.55, speed: range(6, 11)*(R()<0.5?-1:1), vis: R() });
+  for (let k=0, n=cnt(Pe.walkers); k<n; k++){ const onPath = B.path && R() < 0.5; walkers.push({ path: onPath, x0: R()*W, vx: (R()<0.5?-1:1)*range(2.5, 6), y: onPath ? pathY + 1 + Math.floor(R()*3) : 0, off: range(3, 7), shirt: pick(CLOTH), skin: pick(SKIN), hair: pick(HAIR), dog: R() < (Pe.dogs || 0) ? pick([[150,100,60],[230,220,200],[40,36,32],[200,150,80]]) : null, vis: R() }); }
+  const kites = [];
+  for (let k=0, n=cnt(Pr.kites); k<n; k++){ const x = range(W*0.1, W*0.9); kites.push({ x, y: shoreAt(x) + range(10, 22), c: pick(FABRIC), ph: R()*6, len: range(18, 30) }); }
+  let volley = null;
+  if (R() < (Pr.volleyball || 0)){ const spot = placeOnSand(26, 12, 12, 3); if (spot) volley = { x: spot[0], y: spot[1], cols: [pick(CLOTH), pick(CLOTH)] }; }
+  const birds = [];
+  if (A.birds){ const [kind, dens] = A.birds; for (let k=0, n=cnt(dens); k<n; k++) birds.push({ kind, x0: R()*W, y0: range(H*0.05, H*0.7), vx: (R()<0.5?-1:1)*range(8, 16), vy: range(-2, 2), ph: R()*6.28, circle: R() < 0.4, r: range(10, 24) }); }
+  const poolSwimmers = oceanPool ? [0,1,2].map(k => ({ lane: k, speed: range(3, 6), ph: R()*20, cap: pick(CLOTH) })) : [];
+  let diver = null;
+  if (shapes.length && bk === "maui"){ let best = null; for (let y=0;y<H && !best;y++) for (let x=0;x<W;x++) if (T[y*W+x]===2){ best=[x,y]; break; } if (best) diver = { x: best[0], y: best[1] + 3 }; }
+  const rockTorches = [];
+  if (diver) for (let k=0;k<60 && rockTorches.length<4;k++){ const sh = shapes[0]; const x = Math.floor(sh.cx + (R()-0.5)*sh.rx), y = Math.floor(sh.cy + (R()-0.5)*sh.ry); if (inB(x,y) && T[y*W+x]===2 && rd[y*W+x] > 3) rockTorches.push([x,y]); }
+
+  // caustics
+  const g = 9, gw = Math.ceil(W/g)+2, gh = Math.ceil(H/g)+2;
+  const cox = new Float32Array(gw*gh), coy = new Float32Array(gw*gh), cph = new Float32Array(gw*gh);
+  for (let i=0;i<gw*gh;i++){ cox[i]=R()*g; coy[i]=R()*g; cph[i]=R()*6.28; }
+  const ptX = new Float32Array(gw*gh), ptY = new Float32Array(gw*gh);
+  const breakN = new Float32Array(W*4); for (let i=0;i<breakN.length;i++) breakN[i] = vnoise(i*0.08, 1.3, sd+50);
+  const surfAmp = B.surf, waveP = (11 + surfAmp*3)*FQ, waveV = (4.5 + surfAmp*1.5)*FQ, surfZone = (18 + surfAmp*16)*FS;
+
+  // ================= DRAW =================
+  function draw(t, out, still){
+    out.set(base);
+    const crest = [];
+    const plot = (x,y,c,a=1) => { x=Math.round(x); y=Math.round(y); if (x<0||y<0||x>=W||y>=H) return; const i=y*W+x; out[i] = a>=1 ? pack(c) : pack(mix(unpack(out[i]), c, a)); };
+    const plotW = (x,y,c,a=1) => { x=Math.round(x); y=Math.round(y); if (x<0||y<0||x>=W||y>=H) return; const i=y*W+x; if (T[i]!==0) return; out[i] = a>=1 ? pack(c) : pack(mix(unpack(out[i]), c, a)); };
+    const span = W + 90, wrapX = x => ((x % span) + span) % span - 45;
+
+    // --- water surface ---
+    for (let j=0;j<gh;j++) for (let i=0;i<gw;i++){ const k=j*gw+i, ph=cph[k]+t*0.8; ptX[k]=(i-1)*g+cox[k]+Math.cos(ph)*g*0.3; ptY[k]=(j-1)*g+coy[k]+Math.sin(ph*1.3)*g*0.3; }
+    for (let n=0;n<waterIdx.length;n++){
+      const idx = waterIdx[n], dn = waterDn[n], x = idx % W, y = (idx / W) | 0;
+      let c = null;
+      if (dn < 22){
+        const ci = Math.floor(x/g)+1, cj = Math.floor(y/g)+1;
+        let d1=1e9, d2=1e9;
+        for (let dj=-1;dj<=1;dj++) for (let di=-1;di<=1;di++){ const k=(cj+dj)*gw+ci+di; const dx=ptX[k]-x, dy=ptY[k]-y, d=dx*dx+dy*dy; if (d<d1){d2=d1;d1=d;} else if (d<d2) d2=d; }
+        if (Math.sqrt(d2)-Math.sqrt(d1) < 1.05) c = mix(unpack(out[idx]), col.caustic, 0.38*(1-dn/22));
+      }
+      const dvert = shore[x] - y, dw = dvert > 0 && !nearRock[idx] ? dvert : (dvert > 0 ? Math.max(dn, dvert) : 1e9);
+      if (dw < surfZone){
+        const pos = dw + t*waveV + breakN[x]*6;
+        const ph = ((pos % waveP) + waveP) % waveP, set = Math.floor(pos/waveP);
+        const br = breakN[(x + set*37) % breakN.length];
+        if (br > 0.45 - (surfZone-dw)/surfZone*0.3*Math.min(1.4,surfAmp)){
+          const strength = (0.3 + (1 - dw/surfZone)*0.5) * Math.min(1.25, 0.6 + surfAmp*0.4);
+          if (ph < 1.0 + surfAmp*0.3){ c = mix(c || unpack(out[idx]), col.foam, Math.min(1, strength)); if (B.bio) crest.push(idx); }
+          else if (ph < 2.4 + surfAmp*1.2 && bay(x,y) < 0.35 + surfAmp*0.1) c = mix(c || unpack(out[idx]), col.foam, strength*0.5);
+        }
+      }
+      const swash = 2.2 + 1.6*Math.sin(t*0.9 + x*0.035);
+      if (dn < swash) c = mix(c || unpack(out[idx]), col.foam, dn < swash - 1 ? (bay(x,y) < 0.5 ? 0.55 : 0.2) : 0.75);
+      if (nearRock[idx] && dn < 3 && Math.sin(t*2.1 + x*0.35 + y*0.25) > 0.1) c = mix(c || unpack(out[idx]), col.foam, 0.7);
+      if (wshade[idx]) c = mix(c || unpack(out[idx]), SHADOW, amt*0.9);
+      if (c) out[idx] = pack(c);
+    }
+    for (let x=0;x<W;x++){
+      const run = 1.5 + 1.8*Math.sin(t*0.9 + x*0.035);
+      if (run <= 0) continue;
+      for (let y=Math.ceil(shore[x]); y < shore[x]+run; y++){ const i=y*W+x; if (T[i]!==1 || over[i]) continue; out[i] = pack(y >= shore[x]+run-1 ? col.foam : mix(unpack(out[i]), WC[0], 0.5)); }
+    }
+
+    // --- underwater life ---
+    for (const cr of critters){
+      const th = cr.ph + t*cr.w;
+      if (cr.kind === "school"){
+        for (let k=0;k<cr.n;k++){ const a = th*1.5 + k*2.399, rr = cr.r*(0.4 + 0.6*((k*0.618)%1)); plotW(cr.x + Math.cos(a)*rr, cr.y + Math.sin(a)*rr*0.6, [200,215,225], 0.55); }
+        continue;
+      }
+      const x = cr.x + Math.cos(th)*cr.r, y = cr.y + Math.sin(th)*cr.r*0.6;
+      let hx = -Math.sin(th)*Math.sign(cr.w), hy = Math.cos(th)*0.6*Math.sign(cr.w); const hl = Math.hypot(hx,hy)||1; hx/=hl; hy/=hl;
+      const rr = cr.kind === "manta" ? 9 : cr.kind === "shark" ? 7 : 5;
+      for (let yy=-rr; yy<=rr; yy++) for (let xx=-rr; xx<=rr; xx++){
+        const a = xx*hx + yy*hy, b = -xx*hy + yy*hx;
+        let c = null, al = 0.82;
+        if (cr.kind === "turtle"){
+          const stroke = Math.sin(t*2.5 + cr.ph)*0.8, sh = (a/2.6)**2 + (b/2)**2;
+          if (sh < 1) c = sh < 0.3 ? [150,128,70] : (Math.abs(a)+Math.abs(b)) % 2 < 1 ? [112,92,50] : [92,76,42];
+          else if (a > 2.4 && a < 3.8 && Math.abs(b) < 0.9) c = [140,132,96];
+          else if (Math.abs(a - 1.2 - stroke) < 0.8 && Math.abs(b) > 1.8 && Math.abs(b) < 3.8) c = [130,122,88];
+          else if (Math.abs(a + 2.2) < 0.6 && Math.abs(b) > 1.2 && Math.abs(b) < 2.4) c = [130,122,88];
+        } else if (cr.kind === "manta"){
+          const flap = 0.85 + 0.15*Math.sin(t*2 + cr.ph), span = 8*flap;
+          if (Math.abs(b) <= span && a <= 3 - Math.abs(b)*0.55 && a >= -2 - (span-Math.abs(b))*0.1 && a >= -1.5 + Math.abs(b)*0.15 - 2) c = (Math.abs(b) > span-1.2 && a > 0) ? [210,214,220] : [36,42,56];
+          if (a < -2 && a > -7 && Math.abs(b) < 0.5) c = [36,42,56];
+          if (a > 2.5 && a < 4 && Math.abs(Math.abs(b) - 1.5) < 0.6) c = [36,42,56];
+          al = 0.7;
+        } else if (cr.kind === "shark"){
+          const wig = Math.sin(t*4 + a*0.5 + cr.ph)*0.6*(a < 0 ? -a/4 : 0);
+          const bb = b - wig, hw = a > 0 ? 1.2*(1 - a/6) : 1.2*(1 + a/7);
+          if (a > -6 && a < 6 && Math.abs(bb) < Math.max(0.4, hw)) c = (a > 4.6 || a < -5) ? [40,44,50] : [104,114,124];
+          if (Math.abs(a) < 1 && Math.abs(bb) < 3.5 && Math.abs(bb) > 1) c = [90,100,110];
+          al = 0.55;
+        } else if (cr.kind === "ray"){
+          if (a*a + b*b < 10) c = (Math.abs(a) + Math.abs(b)) < 1.5 ? [150,130,100] : [118,98,78];
+          else if (a < -2.5 && a > -8 && Math.abs(b) < 0.5) c = [100,84,66];
+          al = 0.6;
+        }
+        if (c) plotW(x+xx, y+yy, c, al);
+      }
+    }
+    // whales: submerged bodies first
+    const whaleState = w => {
+      const cyc = still ? w.still : ((t + w.ph) % w.period)/w.period;
+      let alpha = 0.22, fluke = false, spout = 0;
+      if (cyc < 0.3){ alpha = 1; if (cyc > 0.04 && cyc < 0.2) spout = (cyc-0.04)/0.16; }
+      else if (cyc < 0.4) alpha = 1 - (cyc-0.3)/0.1*0.6;
+      else if (cyc < 0.52){ alpha = 0.22; fluke = w.K.fluke; }
+      return { cyc, alpha, fluke, spout };
+    };
+    for (const w of whales){
+      const K = w.K, st = whaleState(w);
+      const x = wrapX(w.x0 + w.vx*t), cy = shoreAt(x) - w.d + Math.sin(t*0.2 + w.ph)*2;
+      const dir = w.vx > 0 ? 1 : -1, L = K.L*w.size, Wd = K.B*w.size;
+      w._x = x; w._y = cy; w._st = st;
+      for (let yy=Math.floor(cy-Wd); yy<=cy+Wd; yy++) for (let xx=Math.floor(x-L/2-1); xx<=x+L/2+1; xx++){
+        const u = (xx-x)*dir, un = u/(L/2); if (un < -1 || un > 1) continue;
+        const hw = Wd/2 * (un > 0 ? Math.sqrt(Math.max(0, 1-un*un)) : Math.max(0.15, 1 - un*un*0.85));
+        const v = yy - cy; if (Math.abs(v) > hw) continue;
+        let c = v < -hw*0.35 && st.alpha > 0.5 ? K.hi : K.c;
+        if (st.alpha > 0.5){
+          if (K.mottle && hash2(xx, yy, 5) < 0.18) c = [196,200,198];
+          if (K.callus && un > 0.6 && hash2(xx, yy, 6) < 0.35) c = [220,214,196];
+          if (K.orca){ if (un > 0.25 && un < 0.55 && Math.abs(v) > hw*0.45) c = [236,238,240]; if (un < 0 && un > -0.35 && Math.abs(v) < hw*0.5) c = [110,116,124]; if (Math.abs(un - 0.05) < 0.08 && Math.abs(v) < 0.6) c = [8,8,10]; }
+        }
+        plotW(xx, yy, c, st.alpha);
+        if (st.alpha === 1 && Math.abs(Math.abs(v)-hw) < 0.8 && hash2(xx, yy, Math.floor(t*8)) < 0.25) plotW(xx, yy + Math.sign(v)*1.5, col.foam, 0.7);
+      }
+      if (st.alpha > 0.15){
+        for (let k=0;k<K.fin*w.size;k+=0.5) for (const sg of [-1,1]) plotW(x + (L*0.12 - k*0.55)*dir, cy + sg*(Wd*0.4 + k*0.75), st.alpha > 0.5 ? K.finC : K.c, st.alpha > 0.5 ? 1 : st.alpha);
+        for (let k=0;k<4*w.size;k+=0.5) for (const sg of [-1,1]) plotW(x - (L/2 + k*0.25)*dir, cy + sg*k, K.c, st.alpha);
+      }
+      if (st.fluke){
+        const f = (st.cyc-0.4)/0.12, size = 7*w.size*(f < 0.5 ? 0.6 + f*0.8 : 1), fx = x - L*0.2*dir, fy = cy;
+        for (let k=0;k<size;k+=0.5) for (const sg of [-1,1]) for (let th=0; th<2; th+=0.7) plotW(fx - (k*0.35 + th)*dir, fy + sg*k, th < 0.7 ? K.hi : (k > size*0.6 && w.kind === "humpback" ? K.finC : K.c));
+        for (let k=0;k<3;k++) plotW(fx + k*dir, fy, K.c);
+        for (let k=0;k<14;k++){ const a = hash2(k,Math.floor(t*10),w.d|0)*6.28, r = (2 + hash2(Math.floor(t*10),k,3)*size*0.9); plotW(fx + Math.cos(a)*r, fy + Math.sin(a)*r, col.foam, 0.8); }
+      }
+      if (st.spout > 0){
+        const puffs = K.blow === "v" || K.blow === "heart" ? [-1, 1] : [0];
+        const rr0 = K.blow === "small" ? 2 : 4;
+        for (const pv of puffs){
+          const rr = (1 + st.spout*rr0)*w.size*(puffs.length > 1 ? 0.7 : 1), sx = x + L*0.3*dir + st.spout*4, sy = cy - st.spout*2 + pv*rr*0.9;
+          for (let yy=-rr; yy<=rr; yy++) for (let xx=-rr; xx<=rr; xx++){ if (xx*xx+yy*yy > rr*rr) continue; if (bay(Math.round(sx+xx), Math.round(sy+yy)) < (1-st.spout)*0.85 + 0.1) plot(sx+xx, sy+yy, col.foam, 0.85); }
+        }
+      }
+      if (w.breacher && st.cyc > 0.7 && st.cyc < 0.82 && !still){
+        const f = (st.cyc-0.7)/0.12, rr = 3 + f*12, bx = x + L*0.6*dir;
+        for (let a=0; a<6.28; a+=0.6/rr) { const j = hash2(Math.round(a*20), Math.floor(t*8), 9)*2; plotW(bx + Math.cos(a)*(rr+j), cy + Math.sin(a)*(rr+j)*0.8, col.foam, 0.9 - f*0.5); }
+        if (f < 0.4) for (let k=0;k<30;k++){ const a = hash2(k,1,Math.floor(t*12))*6.28, r = hash2(1,k,Math.floor(t*12))*rr*0.8; plotW(bx+Math.cos(a)*r, cy+Math.sin(a)*r*0.8, col.foam); }
+      }
+    }
+
+    // --- structures ---
+    for (let i=0;i<N;i++) if (over[i]) out[i] = over[i];
+    if (oceanPool){
+      for (const sw of poolSwimmers){ const run = oceanPool.w - 6, pp = (t*sw.speed + sw.ph) % (2*run), xx = oceanPool.x + 3 + (pp < run ? pp : 2*run - pp), yy = oceanPool.y + 1 + sw.lane*3 + 1;
+        plot(xx, yy, sw.cap); plot(xx + (pp < run ? -1 : 1), yy, SKIN[1]); if (Math.floor(t*4) % 2) plot(xx + (pp < run ? -2 : 2), yy, WHITE, 0.8); }
+    }
+
+    // --- dolphins ---
+    if (pod){
+      const cx = wrapX(pod.x0 + pod.vx*t), dir = Math.sign(pod.vx);
+      for (let k=0;k<pod.n;k++){
+        const ox = (hash2(k,1,sd)-0.5)*22, oy = (hash2(k,2,sd)-0.5)*10;
+        const cyc = still ? (k%2 ? 0.2 : 0.6) : ((t*0.9 + k*0.37 + pod.ph) % 1.6)/1.6;
+        const x = cx + ox, y = shoreAt(x) - pod.d + oy;
+        if (cyc < 0.35){ for (let u=-2.5; u<=2.5; u+=0.5) plotW(x + u*dir, y, [92,108,122]); plotW(x, y-0.5, [60,72,84]); plotW(x - 3*dir - dir, y, col.foam, 0.8); }
+        else if (cyc < 0.45) plotW(x, y, col.foam, 0.7); else plotW(x, y, [40,60,80], 0.15);
+      }
+    }
+
+    // --- pinnipeds ---
+    for (const pn of pinnipeds){
+      const c = pn.kind === "seal" ? [118,110,100] : [96,70,48], hi = pn.kind === "seal" ? [160,152,140] : [140,104,72];
+      if (pn.on === "water"){ const x = pn.x + Math.sin(t*0.3 + pn.ph)*4, y = pn.y + Math.cos(t*0.4 + pn.ph)*2; if (Math.sin(t*0.7 + pn.ph) > -0.3){ plotW(x, y, c); plotW(x+1, y, hi); plotW(x-1, y+1, col.foam, 0.6); plotW(x+1, y+1, col.foam, 0.6); } continue; }
+      const lift = Math.sin(t*0.5 + pn.ph) > 0.85 ? -1 : 0;
+      for (let u=-3;u<=3;u++){ const w = Math.abs(u) < 2 ? 1 : 0; for (let v=-w; v<=w; v++) plot(pn.x + u*pn.dir, pn.y + v, v < 0 ? hi : c); }
+      plot(pn.x + 4*pn.dir, pn.y + lift, c); plot(pn.x - 4*pn.dir, pn.y - 1, mix(c,BLACK,0.2)); plot(pn.x - 4*pn.dir, pn.y + 1, mix(c,BLACK,0.2));
+    }
+
+    // --- swimmers, snorkelers, surfers ---
+    const visible = v => !night || v < 0.12;
+    for (const sn of snorkelers){ if (!visible(sn.vis)) continue;
+      const x = sn.x + Math.sin(t*0.15 + sn.ph)*4 + t*sn.drift*0.05, y = sn.y + Math.cos(t*0.12 + sn.ph)*2, kick = Math.sin(t*6 + sn.ph) > 0 ? 1 : 0;
+      plotW(x, y+1, sn.suit, 0.75); plotW(x, y+2, sn.suit, 0.75); plotW(x-1, y+1, sn.skin, 0.6); plotW(x+1, y+1, sn.skin, 0.6);
+      plotW(x-kick, y+3, sn.skin, 0.6); plotW(x+1-kick, y+3, sn.skin, 0.6); plotW(x-kick, y+4, [20,22,30], 0.8); plotW(x+1-kick, y+4, [20,22,30], 0.8);
+      plotW(x, y, [52,120,200]); plotW(x+1, y-1, [250,210,40]); if (Math.sin(t*6 + sn.ph) > 0.7) plotW(x, y+5, col.foam, 0.7); }
+    for (const sw of swimmers){ if (!visible(sw.vis)) continue;
+      const x = sw.x + Math.sin(t*0.3 + sw.ph)*3, y = sw.y + Math.sin(t*0.9 + sw.ph)*1.2;
+      if (sw.board){ for (let yy=0;yy<4;yy++) for (let xx=0;xx<3;xx++) plotW(x-1+xx, y+yy, sw.board); plotW(x, y+1, sw.skin); plotW(x, y+2, sw.skin, 0.8); }
+      else { plotW(x, y+1, sw.skin, 0.35); plotW(x, y+2, sw.skin, 0.2); }
+      plotW(x, y, sw.hair);
+      const fr = Math.floor(t*2 + sw.ph) % 2;
+      if (!sw.board){ plotW(x + (fr ? -1 : 1), y-1, sw.skin); plotW(x + (fr ? -2 : 2), y-1, col.foam, 0.8); }
+    }
+    for (const sf of surfers){ if (!visible(sf.vis)) continue;
+      if (sf.ride){
+        const cyc = still ? 3 : (t + sf.ph) % 9;
+        const x = wrapX(sf.x0 + sf.speed*(still ? 0 : (t + sf.ph)));
+        const xi = clamp(Math.round(x),0,W-1);
+        const pos0 = t*waveV + breakN[xi]*6;
+        let dc = (( -pos0 % waveP) + waveP) % waveP; while (dc < surfZone*0.45) dc += waveP;
+        if (dc > surfZone) continue;
+        const y = shore[xi] - dc + 0.5, dir = Math.sign(sf.speed);
+        for (let u=-3;u<=3;u++) plotW(x+u*dir, y, u === 3 ? mix(sf.board,WHITE,0.4) : sf.board);
+        plotW(x, y-1, sf.suit); plotW(x+dir, y-1, sf.skin); plotW(x-dir, y-1, sf.skin); plotW(x, y-2, sf.hair);
+        for (let k=1;k<6;k++) plotW(x - (3+k)*dir, y + (hash2(k,Math.floor(t*10),2)-0.5)*2, col.foam, 0.9);
+        void cyc;
+      } else {
+        const x = sf.x0 + Math.sin(t*0.2 + sf.ph)*6, d = surfZone + 4 + Math.sin(t*0.13 + sf.ph)*4, xi = clamp(Math.round(x),0,W-1), y = shore[xi] - d;
+        for (let v=0;v<6;v++) plotW(x, y+v, v === 0 ? mix(sf.board,WHITE,0.4) : sf.board);
+        plotW(x, y+1, sf.hair); plotW(x, y+2, sf.suit); plotW(x, y+3, sf.suit);
+        const arm = Math.floor(t*3 + sf.ph) % 2; plotW(x + (arm ? -1 : 1), y+2, sf.skin); plotW(x + (arm ? -2 : 2), y+3, col.foam, 0.6);
+      }
+    }
+    for (const pg of penguins){ if (!pg.swim) continue; const x = pg.x + Math.sin(t*0.6 + pg.ph)*10, y = pg.y + Math.cos(t*0.5 + pg.ph)*3; plotW(x, y, [20,22,28]); plotW(x+1, y, [230,230,226]); plotW(x-1, y, col.foam, 0.6); plotW(x-2, y, col.foam, 0.4); }
+
+    // --- boats ---
+    const drawShape = (cx, cy, ang, rad, colorAt, onWater) => {
+      const ca = Math.cos(ang), sa = Math.sin(ang), set = onWater ? plotW : plot;
+      for (let yy=Math.floor(cy-rad); yy<=cy+rad; yy++) for (let xx=Math.floor(cx-rad); xx<=cx+rad; xx++){
+        const dx = xx-cx, dy = yy-cy, u = dx*ca + dy*sa, v = -dx*sa + dy*ca;
+        const c = colorAt(u, v); if (c) set(xx, yy, c);
+      }
+    };
+    const hullW = (u, L, Bm, bow=0.45) => { const un = u/(L/2); if (un < -1 || un > 1) return -1; return Bm/2 * (un > bow ? Math.sqrt(Math.max(0, 1 - ((un-bow)/(1-bow))**2)) : (un < -0.9 ? 0.85 : 1)); };
+    const wake = (x, y, ang, L, spread=0.28, len=26) => {
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      for (const sg of [-1,1]) for (let k=0;k<len;k+=0.7){ if (hash2(Math.round(k*3), Math.floor(t*6), sg+7) < 0.55){ const u = -L/2 - k, v = sg*(1.5 + k*spread); plotW(x + u*ca - v*sa, y + u*sa + v*ca, col.foam, 0.8*(1 - k/len)); } }
+      for (let k=0;k<8;k++){ const u = -L/2 - hash2(k,Math.floor(t*8),5)*6, v = (hash2(Math.floor(t*8),k,6)-0.5)*2; plotW(x + u*ca - v*sa, y + u*sa + v*ca, col.foam, 0.7); }
+    };
+    const navLights = [];
+    for (const b of boats){
+      if (b.skip) continue;
+      let x, y, ang = b.ang, moving = false;
+      if (b.anchored){ x = b.x; y = b.y + (b.beached ? 0 : Math.sin(t*1.2 + b.ph)*0.3); if (!b.beached) ang = b.ang + Math.sin(t*0.3 + b.ph)*0.05; }
+      else { x = wrapX(b.x0 + b.vx*t); y = shoreAt(x) - b.d; moving = true; }
+      const ty = b.type, onW = !b.beached;
+      if (moving && ty !== "seaplane") wake(x, y, ang, BOATLEN[ty] || 10, ty === "jetski" || ty === "rib" ? 0.4 : 0.28, ty === "yacht" ? 34 : ty === "jetski" ? 18 : 22);
+      if (!moving && !b.beached && hash2(Math.floor(t*2), b.ph*100|0, 1) < 0.3) plotW(x + Math.cos(ang)*(BOATLEN[ty]||10)/2, y + Math.sin(ang)*(BOATLEN[ty]||10)/2, col.foam, 0.5);
+      const rad = (BOATLEN[ty] || 12)/2 + 8;
+      const people = b.people;
+      let fn;
+      if (ty === "sailboat"){ const L=18, Bm=5;
+        fn = (u,v) => { if (moving && u < L*0.15 && u > L*0.15 - L*0.6 && v >= -0.3 && v <= (L*0.15-u)*0.2 + 0.4) return v > (L*0.15-u)*0.2 - 0.6 ? [212,206,194] : [252,250,242];
+          const hw = hullW(u,L,Bm); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(v) > hw-1) return v > 0 ? [206,210,216] : [246,246,242];
+          if (u > -L*0.42 && u < -L*0.2) return [120,92,64]; if (u > -L*0.18 && u < L*0.1 && Math.abs(v) < hw-1.4) return Math.abs(u) < 0.6 ? [70,90,110] : [238,238,234];
+          if (Math.abs(u - L*0.15) < 0.6 && Math.abs(v) < 0.6) return [80,80,80]; return [198,158,108]; };
+      } else if (ty === "yacht"){ const L=30, Bm=8;
+        fn = (u,v) => { const hw = hullW(u,L,Bm,0.35); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(v) > hw-1) return v > 0 ? [200,204,212] : [248,248,246];
+          if (u > -L*0.38 && u < L*0.18 && Math.abs(v) < hw-1.5){ if (u > L*0.08) return [40,52,66]; if (u < -L*0.25) return Math.abs(v) < 1 ? [60,120,180] : [236,236,232]; return Math.abs(v) < hw-2.5 ? [228,230,232] : [190,196,204]; }
+          if (u <= -L*0.38) return [190,150,104]; return [206,168,118]; };
+      } else if (ty === "catamaran"){ const L=32, off=4;
+        fn = (u,v) => { if (moving && u < 0 && u > -L*0.55 && v <= 0.3 && v >= -((-u)*0.16) - 0.4) return v < -((-u)*0.16) + 0.6 ? [214,208,196] : [252,250,242];
+          for (const sg of [-1,1]){ const hw = hullW(u, L, 2.6, 0.6); if (hw >= 0 && Math.abs(v - sg*off) <= hw) return (v - sg*off) > hw*0.3 ? [200,204,210] : [246,246,242]; }
+          if (Math.abs(u) > L/2 || Math.abs(v) >= off) return null;
+          if (u > 0 && u < L*0.38) return (Math.round(u)+Math.round(v))%2 ? [70,82,92] : [110,124,134];
+          if (u <= 0 && u > -L*0.42){ const k = Math.round(u*0.8)+Math.round(v); return (Math.abs(v) < off-1 && Math.abs(u+L*0.2) < L*0.18 && k % 5 === 0) ? people[Math.abs(k)%people.length] : [234,230,222]; } return null; };
+      } else if (ty === "canoe"){ const L=28, ama=-6;
+        fn = (u,v) => { const un = u/(L/2); if (Math.abs(un) <= 1){ const tp = 1 - un**4; if (Math.abs(v) <= tp*1.2){ for (let k=0;k<6;k++){ const pu = -L*0.36 + k*L*0.144; if (Math.abs(u-pu) < 0.6 && Math.abs(v) < 0.6) return HAIR[k%HAIR.length]; if (Math.abs(u-pu+1) < 0.6 && Math.abs(v) < 0.6) return people[k%people.length]; } return v < -0.4*tp ? [201,162,90] : [138,58,38]; } }
+          if (Math.abs(v - ama) < 0.6 && Math.abs(u) < L*0.3) return [233,217,176]; if ((Math.abs(u - L*0.18) < 0.5 || Math.abs(u + L*0.18) < 0.5) && v >= ama && v <= 0) return [107,74,46]; return null; };
+        if (moving && Math.sin(t*5) > 0.4) for (let k=0;k<6;k++){ const pu = -L*0.36 + k*L*0.144 - Math.sin(t*5)*2; plotW(x + pu*Math.cos(ang) - 2*Math.sin(ang), y + pu*Math.sin(ang) + 2*Math.cos(ang), col.foam, 0.85); }
+      } else if (ty === "longtail"){ const L=24, Bm=3.6;
+        fn = (u,v) => { if (u < -L/2 && u > -L/2-6 && Math.abs(v) < 0.6) return [60,60,60]; const hw = hullW(u,L,Bm,0.3); if (hw < 0 || Math.abs(v) > hw) { if (u > L/2-1 && u < L/2+2 && Math.abs(v) < 1.5 && hash2(Math.round(u),Math.round(v),Math.floor(t*6)) < 0.6) return [b.c1,b.c2,[250,220,60]][Math.floor(hash2(Math.round(u),Math.round(v),2)*3)]; return null; }
+          if (u > -L*0.25 && u < L*0.15) return (Math.round(u) % 3 === 0) ? mix(b.c3, BLACK, 0.2) : b.c3; return Math.abs(v) > hw-1 ? [120,82,50] : [160,116,72]; };
+        if (moving) for (let k=0;k<6;k++) plotW(x - (L/2+6+k)*Math.cos(ang) + (hash2(k,Math.floor(t*10),1)-0.5)*2, y - (L/2+6+k)*Math.sin(ang), col.foam, 0.8);
+      } else if (ty === "panga"){ const L=16, Bm=5;
+        fn = (u,v) => { if (u < -L/2 && u > -L/2-2 && Math.abs(v) < 1) return [40,40,44]; const hw = hullW(u,L,Bm,0.4); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(v) > hw-1) return [60,110,180]; if (Math.abs(u) % 4 < 0.7) return [230,230,226];
+          if (Math.abs(u + L*0.3) < 0.8 && Math.abs(v) < 0.8) return b.skin; if (Math.abs(u + L*0.3 + 1) < 0.8 && Math.abs(v) < 0.8) return people[0]; return [180,214,226]; };
+      } else if (ty === "caique"){ const L=14, Bm=5;
+        fn = (u,v) => { const hw = hullW(u,L,Bm,0.35); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(v) > hw-1) return [b.c1, [44,96,182], [200,50,40]][Math.floor((b.ph*10)%3)]; if (u < -L*0.15 && u > -L*0.45 && Math.abs(v) < hw-1.2) return [244,242,236]; return [196,150,96]; };
+      } else if (ty === "dhoni"){ const L=26, Bm=6;
+        fn = (u,v) => { if (u > L/2 && u < L/2+4 && Math.abs(v) < 0.5) return [130,90,50]; const hw = hullW(u,L,Bm,0.4); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(v) > hw-1) return [118,80,46];
+          if (u > -L*0.4 && u < L*0.25) return Math.abs(v) < 0.6 ? [220,216,206] : [246,244,238]; return [168,124,78]; };
+      } else if (ty === "rowboat"){ const L=9, Bm=4;
+        fn = (u,v) => { const hw = hullW(u,L,Bm,0.3); if (hw < 0 || Math.abs(v) > hw){ if (Math.abs(u) < 0.6 && Math.abs(v) < hw+4 && Math.abs(v) > hw && Math.sin(t*2+b.ph) > 0) return [150,110,70]; return null; }
+          if (Math.abs(v) > hw-1) return [b.c1[0]*0.8, b.c1[1]*0.8, b.c1[2]*0.8]; if (Math.abs(u) < 0.6 && Math.abs(v) < 0.6) return b.skin; return [176,132,86]; };
+      } else if (ty === "kayak"){ const L=9, Bm=2.2;
+        const pside = Math.floor(t*1.2 + b.ph) % 2 ? 1 : -1;
+        fn = (u,v) => { if (Math.abs(u) < 0.7 && v*pside > 1 && v*pside < 4) return [50,50,50]; const hw = hullW(u,L,Bm,0.2); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(u) < 0.7) return b.skin; if (Math.abs(u+1) < 0.7) return people[0]; return b.c1; };
+        if (moving) plotW(x - pside*3.5*Math.sin(ang), y + pside*3.5*Math.cos(ang), col.foam, 0.8);
+      } else if (ty === "sup"){ const L=12, Bm=2.6;
+        const side = Math.floor(t*0.9 + b.ph) % 2 ? 1 : -1;
+        fn = (u,v) => { if (Math.abs(u-0.5) < 0.6 && v*side > 1 && v*side < 4) return [60,50,40]; const hw = hullW(u,L,Bm,0.3); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(u) < 0.8 && Math.abs(v) < 1) return Math.abs(v) < 0.5 && u > 0 ? [40,30,25] : people[0]; return Math.abs(v) < 0.5 ? b.c1 : [246,246,240]; };
+      } else if (ty === "jetski"){ const L=6, Bm=3;
+        fn = (u,v) => { const hw = hullW(u,L,Bm,0.3); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(u) < 0.8 && Math.abs(v) < 0.8) return people[0]; return u > 1 ? b.c1 : [240,240,236]; };
+        if (moving) for (let k=0;k<14;k++) plotW(x - (4+k)*Math.cos(ang) + (hash2(k,Math.floor(t*12),3)-0.5)*k*0.3, y - (4+k)*Math.sin(ang) + (hash2(Math.floor(t*12),k,4)-0.5)*k*0.3, col.foam, 0.9);
+      } else if (ty === "rib"){ const L=8, Bm=4;
+        fn = (u,v) => { const hw = hullW(u,L,Bm,0.3); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(v) > hw-1 || u > L/2-1.5) return [232,90,40]; if (Math.abs(u) < 0.8 && Math.abs(v) < 0.8) return [242,200,64]; return [50,52,58]; };
+      } else if (ty === "trawler"){ const L=22, Bm=7;
+        fn = (u,v) => { if (Math.abs(u) < 0.6 && Math.abs(v) < 10 && Math.abs(v) > Bm/2) return [70,70,70]; const hw = hullW(u,L,Bm,0.4); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(v) > hw-1) return [40,70,120];
+          if (u > -L*0.05 && u < L*0.25 && Math.abs(v) < hw-1.2) return u > L*0.18 ? [40,50,60] : [240,240,236]; return [150,150,140]; };
+      } else if (ty === "seaplane" || ty === "seaplaneDock"){ const L=20;
+        fn = (u,v) => { if (Math.abs(u - L*0.1) < 1.6 && Math.abs(v) < 13) return Math.abs(v) > 11 ? [200,50,40] : [244,244,240]; if (Math.abs(u + L*0.42) < 1 && Math.abs(v) < 4) return [244,244,240];
+          if (Math.abs(u) <= L/2 && Math.abs(v) < 1.3*(u > L*0.4 ? (L/2-u)/(L*0.1) : 1)) return Math.abs(v) < 0.5 ? [44,96,182] : [240,240,236];
+          if (Math.abs(u) < L*0.4 && Math.abs(Math.abs(v) - 4) < 0.8) return [200,204,210];
+          if (u > L/2 && u < L/2+1.5 && Math.abs(v) < 3 && moving) return bay(Math.round(u*3), Math.round(v*3)+Math.floor(t*20)) < 0.4 ? [160,160,160] : null; return null; };
+      }
+      if (!fn) continue;
+      drawShape(x, y, ang, rad, fn, onW);
+      if (lightsOn && !b.beached){ const L = BOATLEN[ty] || 10; navLights.push([x + Math.cos(ang)*L*0.35, y + Math.sin(ang)*L*0.35, ty]); }
+    }
+
+    // --- land life ---
+    for (const wk of walkers){ if (!visible(wk.vis*0.5)) continue;
+      const x = wrapX(wk.x0 + wk.vx*t), xi = Math.round(x);
+      if (xi<0||xi>=W) continue;
+      const y = wk.path ? wk.y : shore[xi] + wk.off, yi = Math.round(y);
+      if (yi<0||yi>=H) continue;
+      if (!wk.path && T[yi*W+xi] !== 1) continue;
+      const step = Math.floor(t*4 + wk.x0) % 2;
+      plot(x, y, wk.hair); plot(x-1, y+1, wk.skin); plot(x, y+1, wk.shirt); plot(x+1, y+1, wk.skin); plot(x + (step ? -0.5 : 0.5), y+2, wk.skin);
+      if (wk.dog){ const dx = x - Math.sign(wk.vx)*5 + Math.sin(t*3 + wk.x0)*1.5; plot(dx, y+2, wk.dog); plot(dx+1, y+2, wk.dog); plot(dx + Math.sign(wk.vx), y+1, wk.dog); }
+    }
+    for (const cb of crabs){ const x = cb.x + Math.sin(t*0.8 + cb.ph)*3, xi = clamp(Math.round(x),0,W-1), y = shore[xi] + cb.off; if (T[Math.round(y)*W+xi] !== 1) continue; if (Math.sin(t*0.3 + cb.ph) > -0.2){ plot(x, y, cb.c); plot(x+1, y, cb.c); } }
+    for (const pg of penguins){ if (pg.swim) continue; const x = pg.x + Math.sin(t*0.2 + pg.ph)*3*pg.vx, y = pg.y, w = Math.floor(t*5 + pg.ph) % 2;
+      const xi = clamp(Math.round(x),0,W-1), yi = clamp(Math.round(y),0,H-1); if (T[yi*W+xi] === 0) continue;
+      plot(x, y, [20,22,28]); plot(x, y+1, [20,22,28]); plot(x+1, y, [236,236,232]); plot(x + (w ? 1 : 0), y+2, [60,60,60]); }
+    for (const tt of tortoises){ const x = tt.x + Math.sin(t*0.05 + tt.ph)*6, y = tt.y; for (let yy=-2;yy<=2;yy++) for (let xx=-3;xx<=3;xx++){ if (xx*xx/9 + yy*yy/4 > 1.1) continue; plot(x+xx, y+yy, (Math.abs(xx)+Math.abs(yy)) % 2 ? [92,80,60] : [120,104,78]); } plot(x+4, y, [130,124,108]); }
+    if (volley){ const { x, y, cols } = volley; for (let yy=0;yy<12;yy++) plot(x+13, y+yy, [240,240,236]); plot(x+13, y-1, [80,80,80]); plot(x+13, y+12, [80,80,80]);
+      const pos = [[4,3],[6,8],[20,4],[22,9]]; pos.forEach(([px,py],k) => { const hop = Math.sin(t*4 + k) > 0.7 ? -1 : 0; plot(x+px, y+py+hop, k < 2 ? cols[0] : cols[1]); plot(x+px, y+py-1+hop, HAIR[k]); });
+      const bp = (Math.sin(t*1.5)+1)/2, bx = x + 5 + bp*16, by = y + 6 - Math.sin(bp*Math.PI)*5; plot(bx, by, [250,250,240]); plot(bx+2, by+6, SHADOW, 0.3); }
+    for (const [fx,fy] of flags){ const fl = Math.floor(t*6) % 2; plot(fx+1, fy-1+fl*0, [214,58,48]); plot(fx+2, fy-1, [214,58,48]); plot(fx+1, fy, [242,200,64]); plot(fx+2+fl, fy, [242,200,64]); }
+
+    // --- canopy ---
+    for (let i=0;i<N;i++) if (canopy[i]) out[i] = canopy[i];
+    for (const pl of palms){
+      const sway = Math.sin(t*1.1 + pl.ph)*0.045;
+      palmPixels(pl, sway, (x,y,r,q,dead,rr) => {
+        let c;
+        if (dead) c = r > 0.7 ? [168,132,72] : [140,108,60];
+        else if (Math.abs(q) < 0.55) c = [170,190,90];
+        else if (r > 0.86) c = [148,176,70];
+        else c = (Math.floor(rr*1.6) + (q > 0 ? 0 : 1)) % 2 ? [46,112,52] : [62,140,62];
+        plot(x, y, c);
+      });
+      plot(pl.x, pl.y, [120,86,46]); plot(pl.x+1, pl.y, [96,70,40]);
+    }
+
+    // --- air: kites & birds ---
+    for (const k of kites){ if (night) continue; const kx = k.x + Math.sin(t*0.7 + k.ph)*4, ky = k.y - k.len + Math.cos(t*0.9 + k.ph)*2;
+      plot(k.x, k.y, [40,40,40]); plot(k.x, k.y+1, k.c[0]);
+      for (let j=1;j<10;j++) plot(k.x + (kx-k.x)*j/10, k.y + (ky-k.y)*j/10, [240,240,240], 0.5);
+      plot(kx, ky-1, k.c[0]); plot(kx-1, ky, k.c[0]); plot(kx+1, ky, k.c[1]); plot(kx, ky+1, k.c[1]); plot(kx, ky, k.c[0]);
+      for (let j=2;j<6;j++) plot(kx + Math.sin(t*4 + j)*1, ky + j, j%2 ? k.c[0] : k.c[1]);
+      plot(kx + SV[0]*6, ky + SV[1]*6 + 10, SHADOW, 0.25); }
+    for (const bd of birds){
+      let x, y;
+      if (bd.circle){ x = bd.x0 + Math.cos(t*0.4 + bd.ph)*bd.r; y = bd.y0 + Math.sin(t*0.4 + bd.ph)*bd.r*0.6; }
+      else { x = wrapX(bd.x0 + bd.vx*t); y = bd.y0 + Math.sin(t*0.5 + bd.ph)*4 + bd.vy*t*0.05; }
+      if (y < 0 || y >= H) continue;
+      const flap = Math.floor(t*(bd.kind === "pelican" ? 3 : 6) + bd.ph) % 2;
+      const c = bd.kind === "pelican" ? [120,100,80] : night ? [200,200,210] : [250,250,250], tip = bd.kind === "pelican" ? [60,50,40] : [70,70,76];
+      plot(x + SV[0]*3 + 8, y + SV[1]*3 + 12, SHADOW, 0.22);
+      plot(x, y, c); plot(x-1, y - flap, c); plot(x+1, y - flap, c); plot(x-2, y - flap*0 + (flap ? -1 : 1)*0, tip); plot(x+2, y, tip);
+      if (bd.kind === "pelican"){ plot(x-3, y, tip); plot(x+3, y, tip); plot(x, y-1, [230,200,120]); }
+    }
+
+    // --- lighting grade ---
+    const M = TOD.mul, Ad = TOD.add;
+    if (M[0] !== 1 || M[1] !== 1 || M[2] !== 1 || Ad[0] || Ad[1] || Ad[2]){
+      for (let i=0;i<N;i++){ const v = out[i]; let r = (v&255)*M[0]+Ad[0], gg = (v>>8&255)*M[1]+Ad[1], bb = (v>>16&255)*M[2]+Ad[2];
+        r = r > 255 ? 255 : r; gg = gg > 255 ? 255 : gg; bb = bb > 255 ? 255 : bb; out[i] = ((255<<24)|((bb|0)<<16)|((gg|0)<<8)|(r|0))>>>0; }
+    }
+
+    // --- emissive light ---
+    const tg = Math.floor(t*6);
+    for (let k=0;k<Math.round(TOD.glint*W*H/57600);k++){ const n = Math.floor(hash2(k,tg,sd)*waterIdx.length); if (waterDn[n] < 14 || wshade[waterIdx[n]]) continue; out[waterIdx[n]] = pack(TOD.glintC); }
+    const glow = (x, y, c, r, a) => { for (let dy=-r; dy<=r; dy++) for (let dx=-r; dx<=r; dx++){ const d = dx*dx+dy*dy; if (d > r*r) continue; if (bay(x+dx, y+dy) < a*(1 - d/(r*r+1))) plot(x+dx, y+dy, c, 0.35); } };
+    const flame = (x, y, big=1) => { const f = hash2(x, y, Math.floor(t*10)); glow(x, y-1, [255,170,80], 2+big, 0.9); plot(x, y-1, f < 0.5 ? [255,210,90] : [255,140,50]); plot(x, y-2, f < 0.3 ? [255,240,170] : [255,170,70], f < 0.7 ? 1 : 0.5); if (big > 1){ plot(x-1, y-1, [255,150,60]); plot(x+1, y-1, [255,180,70]); } };
+    if (lightsOn){
+      for (const [x,y] of torches) flame(x, y);
+      for (const [x,y] of rockTorches){ plot(x, y, [90,60,34]); flame(x, y); }
+      for (const [x,y] of firepits) flame(x, y, 2);
+      for (const l of villaLights){
+        if (l.window && !l.on) continue;
+        if (l.string){ plot(l.x, l.y, [[255,200,90],[255,120,120],[140,220,255]][(l.x>>1)%3]); continue; }
+        glow(l.x, l.y, [255,200,120], 3, night ? 0.9 : 0.5); plot(l.x, l.y, [255,226,150]);
+      }
+      if (night) for (const [x,y,ty] of navLights){ plot(x, y, [255,250,230]); if (ty === "yacht" || ty === "trawler"){ glow(Math.round(x), Math.round(y), [255,230,170], 4, 0.6); } }
+      if (lighthouse){ const ang = t*0.8, { x, y } = lighthouse;
+        const BL = 70*FS; for (let r=3; r<BL; r++) for (let w=-r*0.12; w<=r*0.12; w+=0.7){ const px = x + Math.cos(ang)*r - Math.sin(ang)*w, py = y + Math.sin(ang)*r + Math.cos(ang)*w; if (bay(Math.round(px),Math.round(py)) < 0.55*(1 - r/BL)) plot(px, py, [255,240,190], 0.45); }
+        plot(x, y, [255,250,210]); glow(x, y, [255,240,190], 4, 1); }
+      if (diver && TOD.lights){ const cyc = t % 12;
+        if (cyc < 7){ plot(diver.x, diver.y, [120,70,45]); plot(diver.x, diver.y-1, [30,24,20]); }
+        else if (cyc < 8) plot(diver.x, diver.y - (cyc-7)*10, [120,70,45]);
+        else if (cyc < 10.5){ const f = (cyc-8)/2.5, rr = 1 + f*6; for (let a=0;a<6.28;a+=0.5/rr) plotW(diver.x + Math.cos(a)*rr, diver.y - 10 + Math.sin(a)*rr*0.8, [230,220,210], 1-f*0.7); } }
+      if (night && B.bio) for (const i of crest) out[i] = pack(mix(unpack(out[i]), [90,240,255], 0.85));
+    }
+  }
+
+  return { W, H, draw, biome: bk, biomeName: B.name, place: B.place, tod: opts.tod || "midday", todName: TOD.name,
+    stats: { whales: whales.filter(w => !w.calf && (whales.indexOf(w) === 0 || w.kind !== "orca" || w.K !== whales[whales.indexOf(w)-1]?.K)).length, kinds: [...new Set(whales.map(w => w.kind))] } };
+}
+const BOATLEN = { sailboat:18, yacht:30, catamaran:32, canoe:28, longtail:24, panga:16, caique:14, dhoni:26, rowboat:9, kayak:9, sup:12, jetski:6, rib:8, trawler:22, seaplane:20, seaplaneDock:20 };
+
+if (typeof window !== "undefined") window.PixelShores = { makeScene, BIOMES, BIOME_KEYS, TODS, TOD_KEYS, biomeFor };
+if (typeof module !== "undefined") module.exports = { makeScene, BIOMES, BIOME_KEYS, TODS, TOD_KEYS, biomeFor };
