@@ -92,11 +92,32 @@
     const biome = opts.biome && opts.biome !== "auto" ? opts.biome : E.biomeFor(opts.seed);
     let sunrise = opts.sunrise ?? 6.5, sunset = opts.sunset ?? 19.25, KF = [];
     const { W, H } = opts, N = W * H;
-    const cache = new Map();
+    // scenes for each time of day. Upcoming ones are built a few milliseconds per frame (see pump),
+    // so changing light never stalls the animation. Only the very first scene is built in one go.
+    const cache = new Map(), building = new Map();
+    // the first scene built draws all day; the others only supply their lit ground and shadows.
+    // One drawing scene stays warm in the JIT and keeps boats and animals where they are.
+    let primary = null;
+    const sceneOpts = tod => ({ biome, tod, whales: opts.whales !== false, weather: "clear", live: true });
+    const want = tod => { if (!cache.has(tod) && !building.has(tod)) building.set(tod, E.sceneBuilder(opts.seed, W, H, sceneOpts(tod))); };
     const scene = tod => {
-      if (!cache.has(tod)) cache.set(tod, E.makeScene(opts.seed, W, H, { biome, tod, whales: opts.whales !== false, weather: "clear", live: true }));
+      if (!cache.has(tod)) {
+        const g = building.get(tod) || E.sceneBuilder(opts.seed, W, H, sceneOpts(tod));
+        building.delete(tod);
+        let r; while (!(r = g.next()).done);
+        cache.set(tod, r.value);
+      }
+      if (!primary) primary = cache.get(tod);
       return cache.get(tod);
     };
+    const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+    function pump(budgetMs) {
+      const t0 = now();
+      for (const [tod, g] of building) {
+        while (now() - t0 < budgetMs) { const r = g.next(); if (r.done) { cache.set(tod, r.value); building.delete(tod); break; } }
+        if (now() - t0 >= budgetMs) return;
+      }
+    }
     // light keyframes through the day, rebuilt each day as sunrise and sunset move with the season
     const setDay = date => {
       if (opts.sunrise == null || opts.sunset == null) [sunrise, sunset] = sunTimes(LAT[biome] ?? 30, date);
@@ -111,11 +132,11 @@
     const blendBuf = new Uint32Array(N);
     let blendKey = "";
     function blendBase(a, b, f) {
-      if (a === b || f < 0.02) return scene(a).base;
-      if (f > 0.98) return scene(b).base;
+      if (a === b || f < 0.02) return cache.get(a).base;
+      if (f > 0.98) return cache.get(b).base;
       const key = a + b + Math.round(f * 48);
       if (key === blendKey) return blendBuf;
-      const A = scene(a).base, B = scene(b).base, fi = Math.round(f * 256), fa = 256 - fi;
+      const A = cache.get(a).base, B = cache.get(b).base, fi = Math.round(f * 256), fa = 256 - fi;
       for (let i = 0; i < N; i++) {
         const p = A[i], q = B[i];
         if (p === q) { blendBuf[i] = p; continue; }
@@ -133,7 +154,12 @@
       const dk = dayKey(date);
       if (dk !== planDay) { plan = planFor(E, biome, dk, opts.weather === "auto" ? null : opts.weather); planDay = dk; setDay(date); }
       const h = hourOverride ?? (date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600);
-      const [a, b, f] = keyframes(h);
+      let [a, b, f] = keyframes(h);
+      want(a); want(b);
+      if (opts.sync) { scene(a); scene(b); }
+      // until a scene is ready, hold the light on whichever neighbour we have
+      if (!cache.has(a) && !cache.has(b)) scene(f < 0.5 ? a : b);
+      if (!cache.has(a)) { a = b; f = 0; } else if (!cache.has(b)) { b = a; f = 0; }
       const TA = E.TODS[a], TB = E.TODS[b];
       const wx = PLANS[plan.key].at(h, plan);
       const day = smooth(7.5, 11, h) * (1 - smooth(16.5, 19.5, h));
@@ -152,16 +178,21 @@
         wind: clamp(0.15 + 0.55 * smooth(11, 15, h) * (1 - smooth(18, 21, h)) + wx.wind, 0, 1),
         fog: wx.fog, clouds: wx.clouds, rain: wx.rain, grey: wx.grey, dark: wx.dark,
       };
-      const s = f < 0.5 ? scene(a) : scene(b);
+      const near = f < 0.5 ? cache.get(a) : cache.get(b), s = primary || near;
+      live.wshade = near.wshade;
+      live.amt = lerp(TA.amt, TB.amt, f);
+      live.sv = [lerp(TA.sv[0], TB.sv[0], f), lerp(TA.sv[1], TB.sv[1], f)];
       s.draw(tAnim, out, false, live);
       const fw = (opts.fireworks !== false) && biome !== "antarctic" && fireworksOn(date, h) && lights > 0.6;
       if (fw) fireworks(out, W, H, s.shore, tAnim);
       // keep only the scenes we need now and next, build the next one ahead of time
-      const next = keyframes((h + 1.2) % 24)[1];
-      for (const k of [...cache.keys()]) if (k !== a && k !== b && k !== next) cache.delete(k);
+      const [ka, kb] = keyframes(h), next = keyframes((h + 1.2) % 24)[1];
+      want(next);
+      for (const m of [cache, building]) for (const k of [...m.keys()]) if (k !== ka && k !== kb && k !== next) m.delete(k);
+      if (!opts.sync) pump(opts.budget ?? 6);
       return { hour: h, from: a, to: b, f, biome, biomeName: s.biomeName, place: s.place, weather: plan.name, next, sunrise, sunset, fireworks: fw, crowd: live.crowd, tide: live.tide };
     }
-    return { frame, prepare: tod => scene(tod), biome, W, H };
+    return { frame, prepare: tod => want(tod), biome, W, H };
   }
 
   const api = { createLive, PLANS, dayKey, sunTimes, LAT };

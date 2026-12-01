@@ -23,6 +23,7 @@ function vnoiseP(x,y,sd,P){ const xi=Math.floor(x), yi=Math.floor(y), fx=x-xi, f
   const x0=((xi%P)+P)%P, x1=(x0+1)%P, a=hash2(x0,yi,sd), b=hash2(x1,yi,sd), c=hash2(x0,yi+1,sd), d=hash2(x1,yi+1,sd);
   return a+(b-a)*sx+(c-a)*sy+(a-b-c+d)*sx*sy; }
 const fbmP = (x,y,sd,P) => vnoiseP(x,y,sd,P)*0.55 + vnoiseP(x*2,y*2,sd+1,P*2)*0.3 + vnoiseP(x*4,y*4,sd+2,P*4)*0.15;
+const TEXCACHE = new Map(), CAUSTCACHE = new Map();
 const fbm = (x,y,sd) => vnoise(x,y,sd)*0.55 + vnoise(x*2.03,y*2.03,sd+1)*0.3 + vnoise(x*4.1,y*4.1,sd+2)*0.15;
 const WHITE = [255,255,255], BLACK = [0,0,0];
 const ICEC = [[228,241,247],[252,254,255],[158,200,222]];
@@ -285,7 +286,10 @@ const BIOME_KEYS = Object.keys(BIOMES);
 function biomeFor(seed){ return BIOME_KEYS[Math.floor(hash2(seed, 77, 13)*BIOME_KEYS.length)]; }
 
 // ---------- scene ----------
-function makeScene(seed, W, H, opts){
+// makeScene builds a scene in one go. sceneBuilder is the same work as a generator that pauses
+// between chunks, so the live wallpaper can build upcoming times of day a few milliseconds per frame.
+function makeScene(seed, W, H, opts){ const g = sceneBuilder(seed, W, H, opts); let r; while (!(r = g.next()).done); return r.value; }
+function* sceneBuilder(seed, W, H, opts){
   const bk = (opts.biome && opts.biome !== "auto") ? opts.biome : biomeFor(seed);
   const B = BIOMES[bk];
   const TOD = TODS[opts.tod || "midday"];
@@ -380,7 +384,7 @@ function makeScene(seed, W, H, opts){
   }
   // T: 0 water, 1 sand, 2 rock, 3 veg, 4 back, 5 path
   const T = new Uint8Array(N), shapeOf = new Int16Array(N).fill(-1), isRiv = new Uint8Array(N);
-  for (let y=0;y<H;y++) for (let x=0;x<W;x++){
+  for (let y=0;y<H;y++){ if ((y & 3) === 3) yield; for (let x=0;x<W;x++){
     const i = y*W+x;
     const si = inRock(x,y);
     if (si >= 0){ T[i] = 2; shapeOf[i] = si; }
@@ -390,11 +394,11 @@ function makeScene(seed, W, H, opts){
     else if (y < vegEnd[x]) T[i] = 3;
     else if (y >= pathY && y < pathY+pathH) T[i] = 5;
     else T[i] = 4;
-  }
+  } }
 
   // ---- distances ----
   // exact Euclidean distance transform (Felzenszwalb & Huttenlocher): distance from each masked pixel to the nearest unmasked one
-  function chamfer(mask){
+  function* chamfer(mask){
     const INF = 1e20, M = Math.max(W,H), f = new Float64Array(M), d = new Float64Array(M), v = new Int32Array(M), z = new Float64Array(M+1);
     const g = new Float64Array(N);
     for (let i=0;i<N;i++) g[i] = mask[i] ? INF : 0;
@@ -408,17 +412,18 @@ function makeScene(seed, W, H, opts){
       k = 0;
       for (let q=0;q<n;q++){ while (z[k+1] < q) k++; d[q] = (q-v[k])*(q-v[k]) + f[v[k]]; }
     };
-    for (let x=0;x<W;x++){ for (let y=0;y<H;y++) f[y] = g[y*W+x]; pass(H); for (let y=0;y<H;y++) g[y*W+x] = d[y]; }
-    for (let y=0;y<H;y++){ const o = y*W; for (let x=0;x<W;x++) f[x] = g[o+x]; pass(W); for (let x=0;x<W;x++) g[o+x] = d[x]; }
+    for (let x=0;x<W;x++){ for (let y=0;y<H;y++) f[y] = g[y*W+x]; pass(H); for (let y=0;y<H;y++) g[y*W+x] = d[y]; if ((x & 127) === 127) yield; }
+    for (let y=0;y<H;y++){ const o = y*W; for (let x=0;x<W;x++) f[x] = g[o+x]; pass(W); for (let x=0;x<W;x++) g[o+x] = d[x]; if ((y & 127) === 127) yield; }
     const out = new Float32Array(N);
     for (let i=0;i<N;i++) out[i] = g[i] >= INF*0.5 ? 1e9 : Math.sqrt(g[i]);
     return out;
   }
   const isWater = new Uint8Array(N), isRock = new Uint8Array(N);
   for (let i=0;i<N;i++){ isWater[i] = (T[i]===0 || (shapeOf[i] >= 0 && shapes[shapeOf[i]].float)) ? 1 : 0; isRock[i] = T[i]===2 ? 1 : 0; }
-  const dist = chamfer(isWater);
-  for (let y=0;y<H;y++) for (let x=0;x<W;x++){ const i=y*W+x; if (T[i]===0 && dist[i]>1e8) dist[i] = Math.max(1, shore[x]-y); }
-  const rd = chamfer(isRock);
+  yield;
+  const dist = yield* chamfer(isWater);
+  for (let y=0;y<H;y++){ if ((y & 3) === 3) yield; for (let x=0;x<W;x++){ const i=y*W+x; if (T[i]===0 && dist[i]>1e8) dist[i] = Math.max(1, shore[x]-y); } }
+  const rd = yield* chamfer(isRock);
   const nearRock = new Uint8Array(N);
   const nearBerg = new Uint8Array(N), extraFoam = new Uint8Array(N);
   for (let y=0;y<H;y++) for (let x=0;x<W;x++) if (isRock[y*W+x]){ const fl = shapeOf[y*W+x] >= 0 && shapes[shapeOf[y*W+x]].float; for (let dy=-3;dy<=3;dy++) for (let dx=-3;dx<=3;dx++){ const X=x+dx, Y=y+dy; if (X>=0&&Y>=0&&X<W&&Y<H){ nearRock[Y*W+X]=1; if (fl && dx*dx+dy*dy <= 6) nearBerg[Y*W+X]=1; } } }
@@ -429,7 +434,7 @@ function makeScene(seed, W, H, opts){
   let maxD = 0;
   const wIdx = [], wDn = [];
   const sbType = B.seabed[0], sbC = hex(B.seabed[1]), sbAmt = B.seabed[2];
-  for (let y=0;y<H;y++) for (let x=0;x<W;x++){
+  for (let y=0;y<H;y++){ if ((y & 3) === 3) yield; for (let x=0;x<W;x++){
     const i = y*W+x;
     if (T[i] !== 0) continue;
     const dn = dist[i]; if (dn > maxD) maxD = dn;
@@ -453,7 +458,7 @@ function makeScene(seed, W, H, opts){
     }
     if (nearBerg[i]) c = mix(c, [176,226,236], 0.45);
     base[i] = pack(c);
-  }
+  } }
   const waterIdx = Int32Array.from(wIdx), waterDn = Float32Array.from(wDn);
   const deepCap = Math.max(16, maxD - 6);
 
@@ -462,7 +467,7 @@ function makeScene(seed, W, H, opts){
   const pathC = B.path === "boardwalk" ? [[176,132,88],[148,106,68],[120,86,54]] : [[221,212,196],[189,178,160],[205,196,180]];
   const rv = B.rock ? hex(B.rock.veg) : null;
   const rh = i => Math.sqrt(Math.min(rd[i], 14));
-  for (let y=0;y<H;y++) for (let x=0;x<W;x++){
+  for (let y=0;y<H;y++){ if ((y & 3) === 3) yield; for (let x=0;x<W;x++){
     const i = y*W+x, t = T[i]; if (t === 0) continue;
     let c;
     if (t === 1){
@@ -525,7 +530,7 @@ function makeScene(seed, W, H, opts){
     }
     if (WX.snowCover && t !== 5) c = mix(c, [238,242,246], WX.snowCover*(0.55 + 0.45*vnoise(x*0.2, y*0.2, sd+87)));
     base[i] = pack(c);
-  }
+  } }
 
   // ---- layers & helpers ----
   const over = new Uint32Array(N);    // structures over water/land (piers, villas, beached boats)
@@ -590,6 +595,7 @@ function makeScene(seed, W, H, opts){
     for (let yy=0;yy<7;yy++) for (let xx=0;xx<3;xx++) bset(x+xx, y+yy, (xx===0||xx===2) ? [236,236,232] : (yy < 2 ? mix(c, WHITE, 0.3) : c));
     if (!night && !WX.rain && r[0] < 0.55*(WX.people ?? 1)){ const sk = SKIN[Math.floor(r[1]*SKIN.length)]; bset(x+1, y+1, HAIR[Math.floor(r[2]*HAIR.length)]); bset(x+1, y+2, sk); bset(x+1, y+3, CLOTH[Math.floor(r[3]*CLOTH.length)]); bset(x+1, y+4, sk); bset(x+1, y+5, sk); } }
 
+  yield;
   // ================= STRUCTURES =================
   const boats = [];           // moving / anchored boats
   const villaLights = [];
@@ -724,6 +730,7 @@ function makeScene(seed, W, H, opts){
     }
   }
 
+  yield;
   // ================= PROPS =================
   const Pr = B.props || {};
   // beached catamaran
@@ -848,6 +855,7 @@ function makeScene(seed, W, H, opts){
   const torches = [];
   if (Pr.torches){ for (let x = Math.round(range(10, 30)); x < W; x += 34){ const y = pathY - 2; if (inB(x,y) && T[y*W+x] === 4){ torches.push([x,y]); bset(x,y,[90,60,34]); bset(x,y-1,[90,60,34]); } } }
 
+  yield;
   // ================= VILLAGES =================
   if (B.back.style === "village"){
     const style = B.back.house;
@@ -887,6 +895,7 @@ function makeScene(seed, W, H, opts){
     function pick2(v){ return [[240,212,150],[236,186,160],[250,238,214],[214,160,120]][Math.floor(v*4)]; }
   }
 
+  yield;
   // ================= TREES =================
   const palms = [];
   const TB = B.trees || {};
@@ -941,7 +950,7 @@ function makeScene(seed, W, H, opts){
     const items = [];
     for (const [type, dens] of TB.back){ const n = Math.round(dens*area*(0.7+R()*0.6)); for (let k=0;k<n;k++){ const x = R()*W; const top = backTop(x); items.push([type, x, top + R()*(H - top + 6)]); } }
     items.sort((a,b) => a[2]-b[2]);
-    for (const [type,x,y] of items) plantTree(type, x, y);
+    for (let k=0;k<items.length;k++){ const [type,x,y] = items[k]; plantTree(type, x, y); if ((k & 15) === 15) yield; }
   }
   // rock vegetation trees (karst towers & headlands get a few)
   if (bk === "krabi" || bk === "caribbean" || bk === "seychelles") for (const sh of shapes) if (sh.rx > 9) for (let k=0;k<Math.round(sh.rx/5);k++){ const x = sh.cx + (R()-0.5)*sh.rx, y = sh.cy + (R()-0.5)*sh.ry; const i = clamp(Math.round(y),0,H-1)*W+clamp(Math.round(x),0,W-1); if (T[i]===2 && rd[i] > 3) broadTree(Math.round(x), Math.round(y), Math.round(range(3,6)), (TB.broad || ["#2f6a3a","#3f8a48","#64a858"]).map(hex)); else { R(); R(); } }
@@ -962,6 +971,7 @@ function makeScene(seed, W, H, opts){
     palmPixels(pl, 0, (x,y) => { const X = x+Math.round(ox), Y = y+Math.round(oy), key = Y*W+X; if (seen.has(key)) return; seen.add(key); shadeAt(X, Y, amt); });
   }
 
+  yield;
   // ================= MOVING THINGS =================
   function findWater(dmin, dmax, near, tries=300){
     for (let k=0;k<tries;k++){
@@ -977,6 +987,7 @@ function makeScene(seed, W, H, opts){
   const rockNear = shapes.length ? (() => { const sh = shapes[Math.floor(R()*shapes.length)]; return [sh.cx, sh.cy, sh.rx*1.6 + 6]; })() : null;
   const A = B.animals || {}, Bo = B.boats || {}, Pe = B.people || {};
 
+  yield;
   // boats
   const MOVING = { canoe:[1,[6,10],[24,40]], catamaran:[.85,[4,7],[40,70]], sup:[1,[1.5,3.5],[10,30]], kayak:[1,[2,4],[8,30]], yacht:[.3,[5,8],[30,70]], sailboat:[.5,[3,6],[24,70]], rowboat:[.4,[1.5,2.5],[8,26]], jetski:[1,[16,24],[16,50]], longtail:[.8,[6,10],[14,50]], seaplane:[.4,[6,9],[30,60]], dhoni:[.7,[4,7],[24,60]], trawler:[.8,[3,5],[40,80]], rib:[1,[8,12],[10,30]], panga:[.7,[6,10],[14,50]], caique:[.6,[3,6],[14,50]], ship:[.6,[2.5,4],[50,90]], zodiac:[1,[7,11],[10,40]] };
   for (const ty in Bo){
@@ -994,6 +1005,7 @@ function makeScene(seed, W, H, opts){
   }
   for (const b of boats){ if (!b.c1){ b.c1 = pick(CLOTH); b.c2 = pick(CLOTH); b.c3 = pick(CLOTH); b.people = [pick(CLOTH),pick(CLOTH),pick(CLOTH)]; b.skin = pick(SKIN); } }
 
+  yield;
   // whales
   const whales = [];
   const WHALE_KINDS = {
@@ -1017,6 +1029,7 @@ function makeScene(seed, W, H, opts){
     if (A.grayWhale && R() < A.grayWhale) addWhale("gray", 1 + Math.floor(R()*2), 0.7);
   } else { R(); R(); }
   const pod = R() < (A.dolphins || 0) ? { x0: R()*W, vx: (R()<0.5?-1:1)*range(9,14), d: Math.min(deepCap, range(30, 50)*FS), n: 3 + Math.floor(R()*4), ph: R()*5 } : null;
+  yield;
   const critters = [];
   const addCritter = (kind, n, dmin, dmax, near) => { for (let k=0;k<n;k++){ const pt = (near && findWater(dmin, dmax, near)) || findWater(dmin, dmax); if (pt) critters.push({ kind, x: pt[0], y: pt[1], r: range(3, 9), w: (R()<0.5?-1:1)*range(0.12, 0.3), ph: R()*6.28 }); } };
   addCritter("turtle", between(A.turtles), 5, 26*FS, rockNear);
@@ -1025,6 +1038,7 @@ function makeScene(seed, W, H, opts){
   addCritter("ray", between(A.rays), 3, 14*FQ);
   for (let k=0, n=between(A.crocs); k<n && river; k++){ for (let j=0;j<400;j++){ const x = Math.floor(R()*W), y = Math.floor(R()*H), i = y*W+x; if (isRiv[i] && dist[i] > 2){ critters.push({ kind:"croc", x, y, r: range(2, 5), w: (R()<0.5?-1:1)*range(0.05, 0.12), ph: R()*6.28 }); break; } } }
   for (let k=0, n=cnt(A.fish); k<n; k++){ const pt = findWater(6, 40, rockNear); if (pt) critters.push({ kind:"school", x: pt[0], y: pt[1], r: range(4, 10), w: range(0.3, 0.6)*(R()<0.5?-1:1), ph: R()*6.28, n: 10 + Math.floor(R()*12) }); }
+  yield;
   // hauled-out seals / sea lions on rocks or sand
   const pinnipeds = [];
   for (const [key, kind] of [["seals","seal"],["sealions","sealion"]]){
@@ -1037,6 +1051,7 @@ function makeScene(seed, W, H, opts){
       if (spot) pinnipeds.push({ kind, x: spot[0], y: spot[1], on: spot[2], ph: R()*6.28, dir: R()<0.5?-1:1 });
     }
   }
+  yield;
   // penguins on sand and rocks, some swimming
   const penguins = [];
   for (let k=0, n=cnt(Pr.penguins); k<n; k++){
@@ -1049,6 +1064,7 @@ function makeScene(seed, W, H, opts){
   const crabs = [];
   for (let k=0, n=cnt(3); k<n; k++){ const x = range(5, W-5); crabs.push({ x, off: range(4, 10), ph: R()*6.28, c: R()<0.5 ? [214,90,52] : [230,150,70] }); }
 
+  yield;
   // people
   const swimmers = [], snorkelers = [], surfers = [], walkers = [];
   for (let k=0, n=cnt(Pe.swimmers); k<n; k++){ const pt = findWater(2, 16*FQ); if (pt) swimmers.push({ x: pt[0], y: pt[1], ph: R()*6.28, hair: pick(HAIR), skin: pick(SKIN), board: R() < 0.3 ? pick(CLOTH) : null, vis: R() }); }
@@ -1067,18 +1083,24 @@ function makeScene(seed, W, H, opts){
   const rockTorches = [];
   if (diver) for (let k=0;k<60 && rockTorches.length<4;k++){ const sh = shapes[0]; const x = Math.floor(sh.cx + (R()-0.5)*sh.rx), y = Math.floor(sh.cy + (R()-0.5)*sh.ry); if (inB(x,y) && T[y*W+x]===2 && rd[y*W+x] > 3) rockTorches.push([x,y]); }
 
+  yield;
   // caustics
   const g = 9, gw = Math.ceil(W/g)+2, gh = Math.ceil(H/g)+2;
   const cox = new Float32Array(gw*gh), coy = new Float32Array(gw*gh), cph = new Float32Array(gw*gh);
   for (let i=0;i<gw*gh;i++){ cox[i]=R()*g; coy[i]=R()*g; cph[i]=R()*6.28; }
   const ptX = new Float32Array(gw*gh), ptY = new Float32Array(gw*gh);
   const breakN = new Float32Array(W*4); for (let i=0;i<breakN.length;i++) breakN[i] = vnoise(i*0.08, 1.3, sd+50);
+  yield;
   const swashS = new Float32Array(W);
   let overList = null, canopyList = null;
   // caustic network: the shallow pixels, and a mask of which ones sit on a bright caustic line
   const shallowOf = new Int32Array(waterIdx.length).fill(-1), shallowList = [];
   for (let n=0;n<waterIdx.length;n++) if (waterDn[n] < 22){ shallowOf[n] = shallowList.length; shallowList.push(n); }
-  const CFRAMES = 48, CPER = Math.PI*2/0.8, cframes = new Array(CFRAMES), ctmp = new Uint8Array(shallowList.length);
+  const CFRAMES = 48, CPER = Math.PI*2/0.8, ctmp = new Uint8Array(shallowList.length);
+  // the caustic animation depends only on the place, so every time of day shares one set of frames
+  const ckey = sd + ":" + W + ":" + H + ":" + bk + ":" + shallowList.length;
+  let cframes = CAUSTCACHE.get(ckey);
+  if (!cframes){ if (CAUSTCACHE.size > 6) CAUSTCACHE.clear(); cframes = new Array(CFRAMES); CAUSTCACHE.set(ckey, cframes); }
   function causticMaskAt(tt, dst){
     for (let j=0;j<gh;j++) for (let i=0;i<gw;i++){ const k=j*gw+i, ph=cph[k]+tt*0.8; ptX[k]=(i-1)*g+cox[k]+Math.cos(ph)*g*0.3; ptY[k]=(j-1)*g+coy[k]+Math.sin(ph*2)*g*0.3; }
     for (let s=0;s<shallowList.length;s++){
@@ -1097,16 +1119,48 @@ function makeScene(seed, W, H, opts){
   // scrolling cloud and fog fields, built once from tileable noise
   let cloudTex = null, fogTex = null;
   const TEXP = 16, TSTEP = 2;
-  function makeTex(scaleX, scaleY, seedOff){
+  function* makeTexG(scaleX, scaleY, seedOff){
+    const key = sd + ":" + W + ":" + H + ":" + seedOff;
+    if (TEXCACHE.has(key)) return TEXCACHE.get(key);
     const TW = Math.round(TEXP/scaleX), tw = Math.ceil(TW/TSTEP), pad = Math.ceil(40*FQ), th = Math.ceil((H + 2*pad)/TSTEP), sx = TEXP/TW, a = new Float32Array(tw*th);
-    for (let ty=0; ty<th; ty++) for (let tx=0; tx<tw; tx++) a[ty*tw+tx] = fbmP(tx*TSTEP*sx, (ty*TSTEP - pad)*scaleY, sd+seedOff, TEXP);
-    return { a, TW, tw, th, pad, at(u, y){ const uu = ((u % TW) + TW) % TW, tx = Math.min(tw-1, Math.floor(uu/TSTEP)), ty = clamp(Math.floor((y + pad)/TSTEP), 0, th-1); return a[ty*tw+tx]; } };
+    for (let ty=0; ty<th; ty++){ for (let tx=0; tx<tw; tx++) a[ty*tw+tx] = fbmP(tx*TSTEP*sx, (ty*TSTEP - pad)*scaleY, sd+seedOff, TEXP); if ((ty & 7) === 7) yield; }
+    const tex = { a, TW, tw, th, pad, at(u, y){ const uu = ((u % TW) + TW) % TW, tx = Math.min(tw-1, Math.floor(uu/TSTEP)), ty = clamp(Math.floor((y + pad)/TSTEP), 0, th-1); return a[ty*tw+tx]; } };
+    if (TEXCACHE.size > 12) TEXCACHE.clear();
+    TEXCACHE.set(key, tex);
+    return tex;
   }
+  function makeTex(scaleX, scaleY, seedOff){ const g = makeTexG(scaleX, scaleY, seedOff); let r; while (!(r = g.next()).done); return r.value; }
   const surfAmp = B.surf*(WX.surf || 1), waveP = (11 + surfAmp*3)*FQ, waveV = (4.5 + surfAmp*1.5)*FQ, surfZone = (18 + surfAmp*16)*FS;
+
+  // a palm's crown at one of seven sway angles, as a list of pixels
+  function palmSprite(pl, st){
+    if (!pl.cache) pl.cache = [];
+    if (pl.cache[st]) return pl.cache[st];
+    const ids = [], cols = [];
+    palmPixels(pl, (st-3)/3*0.045, (x,y,r,q,dead,rr) => {
+      if (x<0||y<0||x>=W||y>=H) return;
+      let c;
+      if (dead) c = r > 0.7 ? [168,132,72] : [140,108,60];
+      else if (Math.abs(q) < 0.55) c = [170,190,90];
+      else if (r > 0.86) c = [148,176,70];
+      else c = (Math.floor(rr*1.6) + (q > 0 ? 0 : 1)) % 2 ? [46,112,52] : [62,140,62];
+      ids.push(y*W+x); cols.push(pack(c));
+    });
+    return (pl.cache[st] = [Int32Array.from(ids), Uint32Array.from(cols)]);
+  }
+  // live wallpapers draw for hours: prepare caustic frames and palm sprites now, in small steps
+  if (opts.live){
+    for (let k=0;k<CFRAMES;k++) if (!cframes[k]){ cframes[k] = causticMaskAt(k/CFRAMES*CPER, new Uint8Array(shallowList.length)); yield; }
+    for (let k=0;k<palms.length;k++){ for (let st=0; st<7; st++) palmSprite(palms[k], st); if ((k & 7) === 7) yield; }
+  }
+  // live wallpapers can turn on cloud or fog at any hour: build those fields now, in small steps
+  if (opts.live){ const cs = 0.010/FQ; cloudTex = yield* makeTexG(cs, cs*1.5, 90); fogTex = yield* makeTexG(cs*1.3, cs*2.2, 92); }
 
   // ================= DRAW =================
   // live: optional per-frame overrides from the live wallpaper (blended base, light grade, crowd, tide, weather, clock hour)
   function draw(t, out, still, live){
+    // a live wallpaper draws with one scene all day and passes in the shadows of the current light
+    const WSH = (live && live.wshade) || wshade, AMT = live && live.amt !== undefined ? live.amt : amt, SVd = (live && live.sv) || SV;
     for (let x=0;x<W;x++) swashS[x] = Math.sin(t*0.9 + x*0.035);
     const night = live ? live.lights > 0.8 : NIGHT0, lightsOn = live ? live.lights > 0.35 : LIGHTS0;
     const cloudAmt = live && live.clouds !== undefined ? live.clouds : ((WX.clouds && !WX.cloudsFlat) ? 1 : 0);
@@ -1151,7 +1205,7 @@ function makeScene(seed, W, H, opts){
       if (nearRock[idx] && dn < 3 && Math.sin(tSin1 + x*0.35 + y*0.25) > 0.1){ v = mixP(v, FR,FG,FB, 0.7); ch = true; }
       if (wcOn && dn > surfZone && hash2(x>>1, y>>1, tf2 + sd) < wcP){ v = mixP(v, FR,FG,FB, 0.8); ch = true; }
       if (extraFoam[idx] && Math.sin(tSin2 + x*0.4 + y*0.3) > 0){ v = mixP(v, FR,FG,FB, 0.75); ch = true; }
-      if (wshade[idx]){ v = mixP(v, SHADOW[0],SHADOW[1],SHADOW[2], amt*0.9); ch = true; }
+      if (WSH[idx]){ v = mixP(v, SHADOW[0],SHADOW[1],SHADOW[2], AMT*0.9); ch = true; }
       if (ch) out[idx] = v;
     }
     for (let x=0;x<W;x++){
@@ -1446,22 +1500,7 @@ function makeScene(seed, W, H, opts){
     for (const i of canopyList) out[i] = canopy[i];
     for (const pl of palms){
       const st = Math.round(Math.sin(t*1.1 + pl.ph)*3) + 3;
-      if (!pl.cache) pl.cache = [];
-      let spr = pl.cache[st];
-      if (!spr){
-        const ids = [], cols = [];
-        palmPixels(pl, (st-3)/3*0.045, (x,y,r,q,dead,rr) => {
-          if (x<0||y<0||x>=W||y>=H) return;
-          let c;
-          if (dead) c = r > 0.7 ? [168,132,72] : [140,108,60];
-          else if (Math.abs(q) < 0.55) c = [170,190,90];
-          else if (r > 0.86) c = [148,176,70];
-          else c = (Math.floor(rr*1.6) + (q > 0 ? 0 : 1)) % 2 ? [46,112,52] : [62,140,62];
-          ids.push(y*W+x); cols.push(pack(c));
-        });
-        spr = pl.cache[st] = [Int32Array.from(ids), Uint32Array.from(cols)];
-      }
-      const [ids, cols] = spr; for (let k=0;k<ids.length;k++) out[ids[k]] = cols[k];
+      const [ids, cols] = palmSprite(pl, st); for (let k=0;k<ids.length;k++) out[ids[k]] = cols[k];
       plot(pl.x, pl.y, [120,86,46]); plot(pl.x+1, pl.y, [96,70,40]);
     }
 
@@ -1471,7 +1510,7 @@ function makeScene(seed, W, H, opts){
       for (let j=1;j<10;j++) plot(k.x + (kx-k.x)*j/10, k.y + (ky-k.y)*j/10, [240,240,240], 0.5);
       plot(kx, ky-1, k.c[0]); plot(kx-1, ky, k.c[0]); plot(kx+1, ky, k.c[1]); plot(kx, ky+1, k.c[1]); plot(kx, ky, k.c[0]);
       for (let j=2;j<6;j++) plot(kx + Math.sin(t*4 + j)*1, ky + j, j%2 ? k.c[0] : k.c[1]);
-      plot(kx + SV[0]*6, ky + SV[1]*6 + 10, SHADOW, 0.25); }
+      plot(kx + SVd[0]*6, ky + SVd[1]*6 + 10, SHADOW, 0.25); }
     for (const bd of birds){
       let x, y;
       if (bd.circle){ x = bd.x0 + Math.cos(t*0.4 + bd.ph)*bd.r; y = bd.y0 + Math.sin(t*0.4 + bd.ph)*bd.r*0.6; }
@@ -1479,7 +1518,7 @@ function makeScene(seed, W, H, opts){
       if (y < 0 || y >= H) continue;
       const flap = Math.floor(t*(bd.kind === "pelican" ? 3 : 6) + bd.ph) % 2;
       const BC = BIRDC[bd.kind], c = BC ? BC[0] : night ? [200,200,210] : [250,250,250], tip = BC ? BC[1] : [70,70,76];
-      plot(x + SV[0]*3 + 8, y + SV[1]*3 + 12, SHADOW, 0.22);
+      plot(x + SVd[0]*3 + 8, y + SVd[1]*3 + 12, SHADOW, 0.22);
       plot(x, y, c); plot(x-1, y - flap, c); plot(x+1, y - flap, c); plot(x-2, y - flap*0 + (flap ? -1 : 1)*0, tip); plot(x+2, y, tip);
       if (bd.kind === "pelican"){ plot(x-3, y, tip); plot(x+3, y, tip); plot(x, y-1, [230,200,120]); }
     }
@@ -1492,13 +1531,13 @@ function makeScene(seed, W, H, opts){
         let shade = 0, cloud = 0, fog = 0;
         if (cloudAmt > 0.01){ const ct = (1 - cloudAmt)*0.22;
           if (!cloudTex) cloudTex = makeTex(cs, cs*1.5, 90);
-          const n = cloudTex.at(X - t*wind, Y), ns = cloudTex.at(X - SV[0]*9*FQ - t*wind, Y - SV[1]*9*FQ);
+          const n = cloudTex.at(X - t*wind, Y), ns = cloudTex.at(X - SVd[0]*9*FQ - t*wind, Y - SVd[1]*9*FQ);
           shade = ns > 0.57 + ct ? Math.min(1, (ns-0.57-ct)*8) : 0;
           cloud = n > 0.63 + ct ? Math.min(0.9, (n-0.63-ct)*5) : 0;
         }
         if (fogAmt > 0.01){ if (!fogTex) fogTex = makeTex(cs*1.3, cs*2.2, 92); const n = fogTex.at(X - t*wind*0.4, Y); fog = clamp(fogAmt*0.55 + (n - 0.45)*1.4*Math.min(1, fogAmt*1.8), 0, 0.92); }
         if (shade <= 0 && cloud <= 0 && fog <= 0) continue;
-        const sa = amt*0.85 + 0.1;
+        const sa = AMT*0.85 + 0.1;
         for (let yy=0; yy<step; yy++) for (let xx=0; xx<step; xx++){
           const x = X+xx, y = Y+yy; if (x >= W || y >= H) continue;
           const i = y*W+x, bz = BAYER[(y&3)*4+(x&3)]; let v = out[i], ch = false;
@@ -1546,7 +1585,7 @@ function makeScene(seed, W, H, opts){
 
     // --- emissive light ---
     const tg = Math.floor(t*6);
-    for (let k=0;k<Math.round((live ? live.glint : TOD.glint*(WX.glint ?? 1))*W*H/57600);k++){ const n = Math.floor(hash2(k,tg,sd)*waterIdx.length); if (waterDn[n] < 14 || wshade[waterIdx[n]]) continue; out[waterIdx[n]] = pack(live ? live.glintC : TOD.glintC); }
+    for (let k=0;k<Math.round((live ? live.glint : TOD.glint*(WX.glint ?? 1))*W*H/57600);k++){ const n = Math.floor(hash2(k,tg,sd)*waterIdx.length); if (waterDn[n] < 14 || WSH[waterIdx[n]]) continue; out[waterIdx[n]] = pack(live ? live.glintC : TOD.glintC); }
     const glow = (x, y, c, r, a) => { if (fogAmt > 0.2 || rainAmt > 0.2) r = Math.round(r*1.8); for (let dy=-r; dy<=r; dy++) for (let dx=-r; dx<=r; dx++){ const d = dx*dx+dy*dy; if (d > r*r) continue; if (bay(x+dx, y+dy) < a*(1 - d/(r*r+1))) plot(x+dx, y+dy, c, 0.35); } };
     const flame = (x, y, big=1) => { const f = hash2(x, y, Math.floor(t*10)); glow(x, y-1, [255,170,80], 2+big, 0.9); plot(x, y-1, f < 0.5 ? [255,210,90] : [255,140,50]); plot(x, y-2, f < 0.3 ? [255,240,170] : [255,170,70], f < 0.7 ? 1 : 0.5); if (big > 1){ plot(x-1, y-1, [255,150,60]); plot(x+1, y-1, [255,180,70]); } };
     if (lightsOn){
@@ -1570,7 +1609,7 @@ function makeScene(seed, W, H, opts){
     }
   }
 
-  return { W, H, draw, base, shore, biome: bk, biomeName: B.name, place: B.place, tod: opts.tod || "midday", todName: TOD.name, weather: wxKey, weatherName: WX.name,
+  return { W, H, draw, base, wshade, shore, biome: bk, biomeName: B.name, place: B.place, tod: opts.tod || "midday", todName: TOD.name, weather: wxKey, weatherName: WX.name,
     stats: { whales: whales.filter(w => !w.calf && (whales.indexOf(w) === 0 || w.kind !== "orca" || w.K !== whales[whales.indexOf(w)-1]?.K)).length, kinds: [...new Set(whales.map(w => w.kind))] } };
 }
 // daily boat schedules for the live wallpaper (hours, local time)
@@ -1588,5 +1627,5 @@ function boatActive(type, h){
 const BIRDC = { pelican:[[120,100,80],[60,50,40]], puffin:[[30,30,34],[240,120,40]], macaw:[[222,46,40],[40,92,210]], cormorant:[[38,38,42],[20,20,24]] };
 const BOATLEN = { sailboat:18, yacht:30, catamaran:32, canoe:28, longtail:24, panga:16, caique:14, dhoni:26, rowboat:9, kayak:9, sup:12, jetski:6, rib:8, trawler:22, seaplane:20, seaplaneDock:20, ship:60, zodiac:8 };
 
-if (typeof window !== "undefined") window.PixelShores = { makeScene, BIOMES, BIOME_KEYS, TODS, TOD_KEYS, biomeFor, WEATHER, WEATHER_KEYS, weatherFor };
-if (typeof module !== "undefined") module.exports = { makeScene, BIOMES, BIOME_KEYS, TODS, TOD_KEYS, biomeFor, WEATHER, WEATHER_KEYS, weatherFor };
+if (typeof window !== "undefined") window.PixelShores = { makeScene, sceneBuilder, BIOMES, BIOME_KEYS, TODS, TOD_KEYS, biomeFor, WEATHER, WEATHER_KEYS, weatherFor };
+if (typeof module !== "undefined") module.exports = { makeScene, sceneBuilder, BIOMES, BIOME_KEYS, TODS, TOD_KEYS, biomeFor, WEATHER, WEATHER_KEYS, weatherFor };

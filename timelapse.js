@@ -21,7 +21,7 @@ for (let i = 2; i < process.argv.length; i++) {
   else if (k === "--date") { a.date = v; i++; } else if (k === "--start") { a.start = +v; i++; }
   else { console.error(`Unknown option ${k}`); process.exit(1); }
 }
-const live = L.createLive(E, { seed: a.seed, biome: a.coast, W: a.w, H: a.h, weather: a.weather });
+const live = L.createLive(E, { seed: a.seed, biome: a.coast, W: a.w, H: a.h, weather: a.weather, sync: true });
 const day = a.date ? new Date(a.date + "T00:00:00") : new Date(new Date().toDateString());
 const ff = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${a.w}x${a.h}`, "-r", String(a.fps), "-i", "-",
   "-vf", `scale=iw*${a.scale}:ih*${a.scale}:flags=neighbor`, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-preset", "medium", a.out], { stdio: ["pipe", "inherit", "inherit"] });
