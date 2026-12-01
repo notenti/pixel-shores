@@ -9,7 +9,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/web" build/macos
 
 # universal binary: Apple silicon and Intel
 for arch in arm64 x86_64; do
-  swiftc -O -swift-version 5 -target "$arch-apple-macos13.0" macos/PixelShores/main.swift -o "build/macos/PixelShores-$arch" \
+  swiftc -O -swift-version 5 -parse-as-library -target "$arch-apple-macos13.0" macos/PixelShores/main.swift -o "build/macos/PixelShores-$arch" \
     -framework Cocoa -framework WebKit -framework ServiceManagement
 done
 lipo -create -output "$APP/Contents/MacOS/PixelShores" build/macos/PixelShores-arm64 build/macos/PixelShores-x86_64
