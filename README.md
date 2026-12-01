@@ -29,9 +29,20 @@ Needs Node 18+. The `.heic` step also needs Python 3 with `pip install pillow-he
 
 Watch a whole day in a couple of minutes with `live.html?speed=720&hud=1`, or play a timelapse in `docs/timelapse/`.
 
-### Setting it as your desktop
+### The Mac app
 
-macOS has no built-in animated wallpapers for third-party content, so use [Plash](https://sindresorhus.com/plash), a free app that shows a web page as your desktop. Add `live.html` from this folder as a local website, or host the repo with GitHub Pages and add that URL. Plash pauses the page when your desktop is covered, and the page draws about 10 frames a second, which takes roughly 7–15% of one CPU core on a MacBook Pro.
+`macos/` holds **Pixel Shores.app**, a menu bar app that runs the live scene as your wallpaper on every display and every Space. macOS has no public API for third-party animated wallpapers, so like other live-wallpaper apps it places a click-through window behind the desktop icons.
+
+* Build it on your Mac (macOS 13 or later, Apple's command line tools: `xcode-select --install`):
+  ```sh
+  ./macos/build.sh
+  open "dist/Pixel Shores.app"
+  ```
+  Drag it to Applications to keep it. Or download the `Pixel-Shores-app` build from the **macOS app** workflow on GitHub Actions. A downloaded build isn't notarized, so the first time, right-click it and choose Open, or run `xattr -dr com.apple.quarantine "Pixel Shores.app"`.
+* The water-waves icon in the menu bar lets you pick the coast (or a new place every day), weather, pixel size and frame rate, and turn on whales, weekend fireworks, the time-and-weather overlay, a two-minute day preview, Pause, and Open at Login.
+* It pauses when your displays sleep, the screen locks, or a fullscreen app covers the desktop, and drops to 6 frames a second in Low Power Mode. Each display runs its own scene.
+
+You can also run `live.html` in [Plash](https://sindresorhus.com/plash) or any browser.
 
 | option | default | meaning |
 |---|---|---|

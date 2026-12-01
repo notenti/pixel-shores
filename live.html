@@ -49,7 +49,7 @@ hud.hidden = !(cfg.hud || cfg.speed > 1);
 const startReal = Date.now();
 // the clock the scene follows: real time, or fast-forwarded from now when speed > 1
 const clock = () => new Date(startReal + (Date.now() - startReal) * cfg.speed);
-let live = null, img = null, buf = null, W = 0, H = 0, builtFor = "";
+let live = null, img = null, buf = null, W = 0, H = 0, builtFor = "", prepared = "";
 
 function setup(){
   const dpr = window.devicePixelRatio || 1, sw = Math.round(innerWidth * dpr), sh = Math.round(innerHeight * dpr), k = cfg.scale;
@@ -69,10 +69,13 @@ function setup(){
 
 const pad = n => String(Math.floor(n)).padStart(2, "0");
 const fmt = h => `${pad(h)}:${pad((h % 1) * 60)}`;
-let last = 0, tAnim = 0, lastReal = performance.now(), dayShown = -1;
+let last = 0, tAnim = 0, lastReal = performance.now(), dayShown = -1, paused = false;
+// the macOS app calls this when the desktop is hidden, the screen is locked or the displays sleep
+window.pixelShoresPause = p => { paused = !!p; lastReal = performance.now(); };
+const idle = window.requestIdleCallback ? (f => requestIdleCallback(f, { timeout: 4000 })) : (f => setTimeout(f, 300));
 function tick(now){
   requestAnimationFrame(tick);
-  if (document.hidden || now - last < 1000 / cfg.fps) return;
+  if (paused || document.hidden || now - last < 1000 / cfg.fps) return;
   const dt = Math.min(0.25, (now - lastReal) / 1000); lastReal = now; last = now;
   tAnim += dt;
   const date = clock();
@@ -81,7 +84,7 @@ function tick(now){
   ctx.putImageData(img, 0, 0);
   if (!hud.hidden) hud.textContent = `${info.biomeName} · ${info.place}\n${fmt(info.hour)}  ${info.from}${info.from !== info.to ? " → " + info.to : ""}  ·  ${info.weather}${info.fireworks ? "  ·  fireworks" : ""}\nsun ${fmt(info.sunrise)}–${fmt(info.sunset)}  ·  beach ${Math.round(info.crowd * 100)}%  ·  tide ${info.tide > 0.33 ? "high" : info.tide < -0.33 ? "low" : "mid"}${cfg.speed > 1 ? "  ·  ×" + cfg.speed : ""}`;
   // build the next time of day's scene ahead of time while idle
-  if (info.next && window.requestIdleCallback) requestIdleCallback(() => live.prepare(info.next), { timeout: 4000 });
+  if (info.next && info.next !== prepared){ prepared = info.next; idle(() => live.prepare(info.next)); }
 }
 addEventListener("resize", () => { clearTimeout(setup.t); setup.t = setTimeout(setup, 300); });
 setup();

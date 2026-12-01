@@ -1,0 +1,27 @@
+name: macOS app
+
+on:
+  push:
+    branches: [main, macos-app]
+    paths: ["macos/**", "engine.js", "live.js", "live.html", ".github/workflows/macos-app.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Pixel Shores.app
+        run: ./macos/build.sh
+      - name: Check the bundle
+        run: |
+          lipo -archs "dist/Pixel Shores.app/Contents/MacOS/PixelShores"
+          codesign --verify --verbose=2 "dist/Pixel Shores.app"
+          plutil -lint "dist/Pixel Shores.app/Contents/Info.plist"
+          ls -la "dist/Pixel Shores.app/Contents/Resources" "dist/Pixel Shores.app/Contents/Resources/web"
+      - name: Zip
+        run: cd dist && ditto -c -k --keepParent "Pixel Shores.app" "Pixel-Shores.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pixel-Shores-app
+          path: dist/Pixel-Shores.zip
