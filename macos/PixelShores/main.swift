@@ -241,7 +241,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private static func todaySeed() -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        return String((c.year ?? 2026) * 10000 + (c.month ?? 1) * 100 + (c.day ?? 1))
+        let year: Int = c.year ?? 2026
+        let month: Int = c.month ?? 1
+        let day: Int = c.day ?? 1
+        return String(year * 10000 + month * 100 + day)
     }
 
     @objc private func pickCoast(_ s: NSMenuItem) { Settings.coast = s.representedObject as? String ?? "auto"; reload() }
