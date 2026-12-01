@@ -28,7 +28,7 @@ Pixel Shores draws a seaside from above, one pixel at a time, and keeps it alive
 
 ### Get it
 
-**Download:** open the latest successful [macOS app build](https://github.com/notenti/pixel-shores/actions/workflows/macos-app.yml), download one of the **Pixel-Shores-app** files (either works), unzip it, and move **Pixel Shores.app** to Applications. The app isn't notarized, so the first time, right-click it and choose **Open**. If macOS still refuses, run `xattr -dr com.apple.quarantine "/Applications/Pixel Shores.app"`.
+**[Download Pixel Shores for Mac](https://github.com/notenti/pixel-shores/releases/latest/download/Pixel-Shores.zip)** (macOS 13 or later), unzip it, and move **Pixel Shores.app** to Applications. All versions are on the [releases page](https://github.com/notenti/pixel-shores/releases). The app isn't notarized, so the first time, right-click it and choose **Open**. If macOS still refuses, run `xattr -dr com.apple.quarantine "/Applications/Pixel Shores.app"`.
 
 **Or build it** on your Mac. It needs macOS 13 or later and Apple's command line tools (`xcode-select --install`):
 

@@ -2,7 +2,8 @@ name: macOS app
 
 on:
   push:
-    branches: [main, macos-app]
+    branches: [main]
+    tags: ["v*"]
     paths: ["macos/**", "engine.js", "live.js", "live.html", ".github/workflows/macos-app.yml"]
   workflow_dispatch:
 
@@ -31,3 +32,26 @@ jobs:
         with:
           name: Pixel-Shores-app-${{ matrix.os }}
           path: dist/Pixel-Shores.zip
+
+  # pushing a tag like v1.0.0 publishes a GitHub release with the app attached
+  release:
+    needs: build
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Pixel-Shores-app-*
+          path: artifacts
+      - name: Pick a build
+        run: |
+          zip=$(ls artifacts/*/Pixel-Shores.zip | head -1)
+          test -n "$zip" || { echo "No build succeeded, so there is nothing to release."; exit 1; }
+          cp "$zip" Pixel-Shores.zip
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" Pixel-Shores.zip --title "Pixel Shores ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md
