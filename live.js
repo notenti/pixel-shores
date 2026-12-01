@@ -31,7 +31,9 @@
 
   // latitude of each coast, so daylight follows the real season there
   const LAT = { maui: 20.9, riviera: 44.3, caribbean: 12.2, maldives: 4.2, krabi: 8.0, oregon: 45.9, sydney: -33.9, seychelles: -4.6,
-    cape: -34.2, baja: 24.1, cyclades: 36.9, iceland: 63.4, antarctic: -64.8, costarica: 9.6, cornwall: 50.2, skeleton: -20.0 };
+    cape: -34.2, baja: 24.1, cyclades: 36.9, iceland: 63.4, antarctic: -64.8, costarica: 9.6, cornwall: 50.2, skeleton: -20.0,
+    waikiki: 21.3, hanauma: 21.3, lanikai: 21.4, makapuu: 21.3, waimea: 21.6, pipeline: 21.7, laniakea: 21.6, mokuleia: 21.6,
+    kaanapali: 20.9, napili: 21.0, makena: 20.6, hookipa: 20.9, waianapanapa: 20.8 };
   // approximate sunrise and sunset (local clock hours) for a latitude and date; polar days are kept drawable
   function sunTimes(lat, date) {
     const doy = Math.floor((date - new Date(date.getFullYear(), 0, 0)) / 864e5);

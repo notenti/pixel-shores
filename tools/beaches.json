@@ -1,0 +1,15 @@
+[
+  { "id": "waikiki",     "name": "Waikīkī Beach",        "island": "Oʻahu", "lat": 21.2766, "lon": -157.8270, "radius": 650 },
+  { "id": "hanauma",     "name": "Hanauma Bay",          "island": "Oʻahu", "lat": 21.2690, "lon": -157.6938, "radius": 650, "frame": 800 },
+  { "id": "lanikai",     "name": "Lanikai Beach",        "island": "Oʻahu", "lat": 21.3931, "lon": -157.7154, "radius": 600 },
+  { "id": "makapuu",     "name": "Makapuʻu Beach",       "island": "Oʻahu", "lat": 21.3107, "lon": -157.6603, "radius": 600 },
+  { "id": "waimea",      "name": "Waimea Bay",           "island": "Oʻahu", "lat": 21.6413, "lon": -158.0656, "radius": 600 },
+  { "id": "pipeline",    "name": "ʻEhukai · Pipeline",   "island": "Oʻahu", "lat": 21.6647, "lon": -158.0527, "radius": 600 },
+  { "id": "laniakea",    "name": "Laniākea",             "island": "Oʻahu", "lat": 21.6190, "lon": -158.0855, "radius": 550 },
+  { "id": "mokuleia",    "name": "Mokulēʻia",            "island": "Oʻahu", "lat": 21.5801, "lon": -158.1523, "radius": 650 },
+  { "id": "kaanapali",   "name": "Kāʻanapali Beach",     "island": "Maui",  "lat": 20.9265, "lon": -156.6955, "radius": 650 },
+  { "id": "napili",      "name": "Nāpili Bay",           "island": "Maui",  "lat": 20.9948, "lon": -156.6670, "radius": 450 },
+  { "id": "makena",      "name": "Mākena · Big Beach",   "island": "Maui",  "lat": 20.6318, "lon": -156.4458, "radius": 700, "parkAs": "v" },
+  { "id": "hookipa",     "name": "Hoʻokipa",             "island": "Maui",  "lat": 20.9335, "lon": -156.3575, "radius": 550 },
+  { "id": "waianapanapa","name": "Waiʻānapanapa",        "island": "Maui",  "lat": 20.7882, "lon": -156.0030, "radius": 500, "frame": 560, "shiftY": -120, "parkAs": "d" }
+]
