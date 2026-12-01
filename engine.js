@@ -18,12 +18,15 @@ function vnoise(x,y,sd){ const xi=Math.floor(x), yi=Math.floor(y), fx=x-xi, fy=y
   return a+(b-a)*sx+(c-a)*sy+(a-b-c+d)*sx*sy; }
 const fbm = (x,y,sd) => vnoise(x,y,sd)*0.55 + vnoise(x*2.03,y*2.03,sd+1)*0.3 + vnoise(x*4.1,y*4.1,sd+2)*0.15;
 const WHITE = [255,255,255], BLACK = [0,0,0];
+const ICEC = [[228,241,247],[252,254,255],[158,200,222]];
 const SHADOW = [30,56,92];
+const FOGC = [222,228,232];
 
 // ---------- people & fabric ----------
 const SKIN = ["#f1cdb0","#e3b08c","#c68c66","#9a6343","#6b4430"].map(hex);
 const HAIR = ["#1c1510","#3b2416","#6b4a2a","#d9b56a","#2a2a2a","#a8432a"].map(hex);
 const CLOTH = ["#e2574c","#f3c43f","#3fa37a","#283a6b","#ef8fb4","#2fa3c8","#f4f1ec","#8a5bd1","#ff8a3d","#1c1f2b"].map(hex);
+const FIELDS = [[118,160,72],[134,172,80],[100,142,62],[150,176,90],[196,184,112],[164,140,98]];
 const FABRIC = [["#e2574c","#f4efe6"],["#2f86c8","#f4efe6"],["#f3c43f","#e98a3b"],["#3fa37a","#f4efe6"],["#ef8fb4","#ffffff"],["#283a6b","#f3c43f"],["#ff8a3d","#2fa3c8"],["#8a5bd1","#f4efe6"]].map(p=>p.map(hex));
 
 // ---------- time of day ----------
@@ -35,6 +38,26 @@ const TODS = {
   night:   { name:"Night",       mul:[0.2,0.25,0.42],  add:[5,9,24],  sv:[-2,5],   amt:.28, glint:12, glintC:[190,215,255], lights:2 },
 };
 const TOD_KEYS = Object.keys(TODS);
+
+// ---------- weather ----------
+// grey: desaturate, dark: darken, amt: shadow strength, glint: sun sparkle, people: share of beachgoers who stay
+const WEATHER = {
+  clear:    { name:"Clear" },
+  clouds:   { name:"Scattered clouds", clouds:0.5, amt:1 },
+  overcast: { name:"Overcast", grey:0.35, dark:0.86, amt:0.2, glint:0.15, people:0.6, clouds:1.0, cloudsFlat:true },
+  fog:      { name:"Fog", fog:0.55, grey:0.2, dark:0.95, amt:0.35, glint:0.2, people:0.5 },
+  rain:     { name:"Rain", grey:0.38, dark:0.76, amt:0.15, glint:0, people:0.15, rain:1, wet:true, clouds:1.0, cloudsFlat:true },
+  storm:    { name:"Storm", grey:0.48, dark:0.6, amt:0.08, glint:0, people:0.02, rain:2.4, wet:true, surf:1.7, whitecaps:true, lightning:true, clouds:1.0, cloudsFlat:true },
+  snow:     { name:"Snow", grey:0.25, dark:0.92, amt:0.2, glint:0.2, people:0.25, snow:1, snowCover:0.75 },
+};
+const WEATHER_KEYS = Object.keys(WEATHER);
+function weatherFor(seed, B){
+  const w = B.wx || { clear:5, clouds:3, overcast:1, fog:0.6, rain:0.6 };
+  const keys = Object.keys(w), tot = keys.reduce((a,k) => a + w[k], 0);
+  let r = hash2(seed, 91, 17)*tot;
+  for (const k of keys){ r -= w[k]; if (r <= 0) return k; }
+  return keys[0];
+}
 
 // ---------- coasts ----------
 const BIOMES = {
@@ -180,6 +203,76 @@ const BIOMES = {
     boats:{ caique:2.5, sailboat:1.5, yacht:1, kayak:.5 },
     animals:{ dolphins:.45, birds:["gull",2], fish:1 },
     people:{ swimmers:9, snorkelers:2, walkers:5, surfers:0 }, surf:.45 },
+
+  iceland: { name:"Black Sand", place:"South Iceland",
+    sand:["#2c2c2f","#1d1d20","#4a4a50","#161618"], sandTex:"fine",
+    water:["#a3c7c6","#74a3aa","#4f8292","#3b6a7e","#2d546a","#223f56"], depth:1.1, seabed:["reef","#3a5a60",.15],
+    layout:"straight", shoreY:[.42,.5], sandFrac:.26,
+    rock:{ style:"basalt", c:["#36383c","#55595e","#1e2023"], veg:"#6f8f45" }, headland:[.9,1], stacks:[3,5],
+    veg:{ style:"dunegrass", c:["#5d7238","#738a44","#8ea35a"] }, back:{ style:"moss", c:["#6b8a40","#7f9e4c","#4a5a36"] }, path:null,
+    trees:{ edge:["bush",2], back:[["bush",10]], bush:["#5a7036","#6f8a42","#8aa458"] },
+    props:{ driftwood:2, towels:0 },
+    structs:{ lighthouse:.4 },
+    boats:{ trawler:.6 },
+    animals:{ whale:["orca",0,1], seals:[2,6], birds:["puffin",6], fish:0 },
+    people:{ swimmers:0, snorkelers:0, walkers:7, surfers:0, dogs:.2 }, surf:1.7,
+    wx:{ clear:2, clouds:3, overcast:3, fog:2, rain:2, storm:.6, snow:.6 } },
+
+  antarctic: { name:"Ice Coast", place:"Antarctic Peninsula",
+    sand:["#5c5957","#46444a","#77736e","#3c3a3b"], sandTex:"pebbles",
+    water:["#86bccb","#5596ad","#33738f","#255d7a","#1c4b66","#153b55"], depth:.9, seabed:["reef","#2c5a6a",.1],
+    layout:"cove", shoreY:[.46,.56], sandFrac:.1,
+    rock:{ style:"basalt", c:["#3a3a3e","#5a5a60","#202024"], veg:"#eef3f6" }, headland:[1,2], bergs:[2,5], floes:[6,14],
+    veg:{ style:"scrub", c:["#dfe7ee","#eef3f7","#c9d5df"] }, back:{ style:"snow", c:["#eef3f7","#e2eaf1","#cddae5"] }, path:null,
+    trees:{},
+    props:{ penguins:70 },
+    structs:{ station:.8 },
+    boats:{ ship:.8, zodiac:2.5, kayak:.5 },
+    animals:{ whale:["humpback",1,2], seals:[3,8], birds:["gull",2], fish:0 },
+    people:{ swimmers:0, snorkelers:0, walkers:4, surfers:0 }, surf:.5,
+    wx:{ clear:3, clouds:3, overcast:2, fog:1, snow:1.5 } },
+
+  costarica: { name:"River Mouth", place:"Pacific Costa Rica",
+    sand:["#a89a84","#8c7f6b","#c1b49c","#7a6e5c"], sandTex:"fine",
+    water:["#a9d9c9","#7cc3b6","#4fa6a6","#2f8798","#22688a","#1a4f75"], depth:1, seabed:["reef","#3f7a6a",.25],
+    layout:"straight", shoreY:[.42,.5], sandFrac:.16, river:true,
+    rock:{ style:"lava", c:["#3e3834","#5e544c","#221e1c"], veg:"#4f7a3a" }, headland:[.5,1],
+    veg:{ style:"seagrape", c:["#2b5e30","#3f7a3e","#5f9a50"] }, back:{ style:"jungle", c:["#1f4a26","#2a5c2e","#163a1e"] }, path:null,
+    trees:{ edge:["palm",8], back:[["broad",10],["palm",4]], broad:["#244f28","#336a34","#4f8a46"] },
+    props:{ towels:3, umbrellas:1, pangasBeached:2.5, surfboards:2 },
+    structs:{},
+    boats:{ panga:1.5, sup:.6 },
+    animals:{ whale:["humpback",0,1], dolphins:.4, crocs:[1,3], turtles:[0,2], birds:["macaw",3], fish:1 },
+    people:{ swimmers:4, snorkelers:0, walkers:5, surfers:6, dogs:.3 }, surf:1.3,
+    wx:{ clear:3, clouds:3, overcast:1, rain:1.5, storm:.4, fog:.4 } },
+
+  cornwall: { name:"Cornish Cove", place:"Cornwall",
+    sand:["#efe0bb","#d8c79c","#f8eed4","#c6b38a"], sandTex:"fine",
+    water:["#a8e0d6","#6cc6c4","#3aa2b0","#26809c","#1e6386","#184c6c"], depth:1, seabed:["reef","#2f6466",.45],
+    layout:"cove", shoreY:[.42,.52], sandFrac:.17,
+    rock:{ style:"granite", c:["#8d867a","#b3ab9c","#5a554d"], veg:"#6e8a42", lichen:true }, headland:[1,2], boulders:[1,3],
+    veg:{ style:"fynbos", c:["#5f7a3c","#7a9248","#9aa85a"] }, back:{ style:"fields", c:["#6f9a48","#5a8a3a","#3a5a2c"] }, path:null,
+    trees:{ edge:["bush",4], back:[["broad",4],["bush",6]], broad:["#355a2c","#477236","#628c48"], bush:["#4f6a32","#64823e","#86a052"] },
+    props:{ huts:1, towels:6, umbrellas:1, surfboards:2, castles:1, flags:1 },
+    structs:{ lifeguard:.8, lighthouse:.35 },
+    boats:{ rowboat:1, sailboat:1, kayak:1, sup:.8, trawler:.3 },
+    animals:{ dolphins:.35, seals:[0,2], birds:["gull",5], fish:0 },
+    people:{ swimmers:7, snorkelers:0, walkers:9, surfers:5, dogs:.5 }, surf:1.3,
+    wx:{ clear:3, clouds:4, overcast:2, fog:1, rain:1.5, storm:.4 } },
+
+  skeleton: { name:"Skeleton Coast", place:"Namibia",
+    sand:["#e6c897","#cfac7b","#f2dab2","#bd9c6e"], sandTex:"fine",
+    water:["#a7d6cf","#72b8b6","#4b97a0","#367a8e","#2a6078","#214a60"], depth:1, seabed:["reef","#3a6a6a",.1],
+    layout:"straight", shoreY:[.42,.52], sandFrac:.2, sealBeach:true,
+    rock:{ style:"sandstone", c:["#9a7a5a","#b8946c","#6a503a"], veg:"#9a8a5a" }, headland:[.4,1],
+    veg:{ style:"dunegrass", c:["#a89a62","#bca870","#cdb886"] }, back:{ style:"dunes", c:["#e2b47e","#f0cc98","#c08a58"] }, path:null,
+    trees:{},
+    props:{ tracks:1, driftwood:1 },
+    structs:{ wreck:.9 },
+    boats:{ trawler:.3 },
+    animals:{ whale:["right",0,1], seals:[18,34], birds:["cormorant",5], fish:0 },
+    people:{ swimmers:0, snorkelers:0, walkers:1, surfers:0 }, surf:1.4,
+    wx:{ clear:3, fog:4, clouds:1, overcast:1 } },
 };
 const BIOME_KEYS = Object.keys(BIOMES);
 function biomeFor(seed){ return BIOME_KEYS[Math.floor(hash2(seed, 77, 13)*BIOME_KEYS.length)]; }
@@ -189,6 +282,8 @@ function makeScene(seed, W, H, opts){
   const bk = (opts.biome && opts.biome !== "auto") ? opts.biome : biomeFor(seed);
   const B = BIOMES[bk];
   const TOD = TODS[opts.tod || "midday"];
+  const wxKey = (!opts.weather || opts.weather === "auto") ? (opts.weather === "auto" ? weatherFor(seed, B) : "clear") : opts.weather;
+  const WX = WEATHER[wxKey] || WEATHER.clear;
   const night = TOD.lights === 2, lightsOn = TOD.lights > 0;
   const rng = mulberry32((seed*2654435761 ^ (BIOME_KEYS.indexOf(bk)+1)*40503)>>>0);
   const R = () => rng();
@@ -243,15 +338,28 @@ function makeScene(seed, W, H, opts){
     for (let k=0;k<ns;k++){ const r = (k === 0 ? range(12,18) : range(4, 10))*FS; const cx = range(W*0.08, W*0.92); shapes.push({ cx, cy: shoreAt(cx) - range(14*FS, Math.max(16*FS, shoreAt(cx)*0.75)), rx: r, ry: r*range(0.7,1), n: 0.5, f: 2.5/r, kind:"stack" }); }
     const nk = between(B.karst);
     for (let k=0;k<nk;k++){ const r = range(10, 24)*FS; const cx = range(W*0.1, W*0.9); shapes.push({ cx, cy: shoreAt(cx) - range(22*FS, Math.max(26*FS, shoreAt(cx)*0.8)), rx: r, ry: r*range(0.65,0.95), n: 0.7, f: 1.8/r, kind:"karst" }); }
+    const nbg = between(B.bergs);
+    for (let k=0;k<nbg;k++){ const r = range(8, 22)*FS; const cx = range(W*0.06, W*0.94); shapes.push({ cx, cy: shoreAt(cx) - range(30*FS, Math.max(34*FS, shoreAt(cx)*0.85)), rx: r, ry: r*range(0.6,0.9), n: 0.6, f: 2/r, kind:"berg", style:"ice", float:true }); }
+    const nfl = between(B.floes);
+    for (let k=0;k<nfl;k++){ const r = range(2, 6)*FQ; const cx = range(W*0.03, W*0.97); shapes.push({ cx, cy: shoreAt(cx) - range(5*FS, 40*FS), rx: r, ry: r*range(0.6,1), n: 0.5, f: 2.5/r, kind:"floe", style:"ice", float:true }); }
   }
   const inRock = (x,y) => {
-    for (const sh of shapes){
-      const dx = (x-sh.cx)/sh.rx, dy = (y-sh.cy)/sh.ry, d = dx*dx+dy*dy;
+    for (let k=0;k<shapes.length;k++){
+      const sh = shapes[k], dx = (x-sh.cx)/sh.rx, dy = (y-sh.cy)/sh.ry, d = dx*dx+dy*dy;
       if (d > 2.2) continue;
-      if (d < 0.72 + (fbm(x*sh.f, y*sh.f, sd+11+(sh.cx|0))-0.5)*sh.n) return true;
+      if (d < 0.72 + (fbm(x*sh.f, y*sh.f, sd+11+(sh.cx|0))-0.5)*sh.n) return k;
     }
-    return false;
+    return -1;
   };
+  // river channel cut through the land (river mouth coasts)
+  let river = null;
+  if (B.river){
+    const rx0 = range(W*0.3, W*0.7), rph = R()*6.28;
+    const cxAt = y => rx0 + Math.sin(y*0.025/FS + rph)*W*0.05 + (fbm(y*0.02/FS, 2.2, sd)-0.5)*W*0.06;
+    const mouthY = shoreAt(cxAt(shoreAt(rx0)));
+    const wAt = y => (13 + 8*Math.max(0, 1 - (y - mouthY)/(H*0.3)) + 26*Math.max(0, 1 - (y - mouthY)/(14*FS))**1.5)*FQ;
+    river = { cxAt, wAt, mouthX: cxAt(mouthY), mouthY, c: [hex("#6f8256"), hex("#5d7049"), hex("#8b9a6a")] };
+  }
 
   // ---- land bands ----
   const sandEnd = new Float32Array(W), vegEnd = new Float32Array(W);
@@ -263,10 +371,12 @@ function makeScene(seed, W, H, opts){
     vegEnd[x] = sandEnd[x] + (3 + fbm(x*0.1/FQ, 4, sd)*7)*FQ;
   }
   // T: 0 water, 1 sand, 2 rock, 3 veg, 4 back, 5 path
-  const T = new Uint8Array(N);
+  const T = new Uint8Array(N), shapeOf = new Int16Array(N).fill(-1), isRiv = new Uint8Array(N);
   for (let y=0;y<H;y++) for (let x=0;x<W;x++){
     const i = y*W+x;
-    if (inRock(x,y)) T[i] = 2;
+    const si = inRock(x,y);
+    if (si >= 0){ T[i] = 2; shapeOf[i] = si; }
+    else if (river && y >= shore[x] - 1 && Math.abs(x - river.cxAt(y)) < river.wAt(y)/2){ T[i] = 0; isRiv[i] = 1; }
     else if (y < shore[x]) T[i] = 0;
     else if (y < sandEnd[x]) T[i] = 1;
     else if (y < vegEnd[x]) T[i] = 3;
@@ -297,12 +407,13 @@ function makeScene(seed, W, H, opts){
     return out;
   }
   const isWater = new Uint8Array(N), isRock = new Uint8Array(N);
-  for (let i=0;i<N;i++){ isWater[i] = T[i]===0 ? 1 : 0; isRock[i] = T[i]===2 ? 1 : 0; }
+  for (let i=0;i<N;i++){ isWater[i] = (T[i]===0 || (shapeOf[i] >= 0 && shapes[shapeOf[i]].float)) ? 1 : 0; isRock[i] = T[i]===2 ? 1 : 0; }
   const dist = chamfer(isWater);
   for (let y=0;y<H;y++) for (let x=0;x<W;x++){ const i=y*W+x; if (T[i]===0 && dist[i]>1e8) dist[i] = Math.max(1, shore[x]-y); }
   const rd = chamfer(isRock);
   const nearRock = new Uint8Array(N);
-  for (let y=0;y<H;y++) for (let x=0;x<W;x++) if (isRock[y*W+x]) for (let dy=-3;dy<=3;dy++) for (let dx=-3;dx<=3;dx++){ const X=x+dx, Y=y+dy; if (X>=0&&Y>=0&&X<W&&Y<H) nearRock[Y*W+X]=1; }
+  const nearBerg = new Uint8Array(N), extraFoam = new Uint8Array(N);
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++) if (isRock[y*W+x]){ const fl = shapeOf[y*W+x] >= 0 && shapes[shapeOf[y*W+x]].float; for (let dy=-3;dy<=3;dy++) for (let dx=-3;dx<=3;dx++){ const X=x+dx, Y=y+dy; if (X>=0&&Y>=0&&X<W&&Y<H){ nearRock[Y*W+X]=1; if (fl && dx*dx+dy*dy <= 6) nearBerg[Y*W+X]=1; } } }
 
   // ---- water colours ----
   const base = new Uint32Array(N);
@@ -328,6 +439,11 @@ function makeScene(seed, W, H, opts){
       const a = (r > 0.7 || (nr && r > 0.55)) ? 0.42 : (bay(x,y) < 0.5 ? 0.42 : 0);
       c = mix(c, sbC, a * (sbType === "grass" ? 1.1 : 1) * (1 - dn/(44*B.depth*FS)));
     } else if (dn < 30*FS && r < 0.28) c = mix(c, WHITE, 0.1);
+    if (river){
+      if (isRiv[i]){ const n2 = vnoise(x*0.25, y*0.06, sd+88); c = n2 > 0.66 ? river.c[2] : (n2 < 0.3 ? river.c[1] : river.c[0]); if (dn > 3*FQ && hash2(x,y,sd+93) < 0.015) c = mix(c, WHITE, 0.25); if (dn < 1.5) c = mix(c, BLACK, 0.18); }
+      else { const d = Math.hypot(x - river.mouthX, (y - river.mouthY)*1.5)/(H*0.32); const a = clamp(1 - d, 0, 1); if (a > 0 && fbm(x*0.03/FQ, y*0.05/FQ, sd+89) > 0.62 - a*0.45) c = mix(c, river.c[0], a*0.7 > bay(x,y)*0.5 + 0.2 ? a*0.75 : a*0.35); }
+    }
+    if (nearBerg[i]) c = mix(c, [176,226,236], 0.45);
     base[i] = pack(c);
   }
   const waterIdx = Int32Array.from(wIdx), waterDn = Float32Array.from(wDn);
@@ -347,25 +463,27 @@ function makeScene(seed, W, H, opts){
       else if (B.sandTex === "pebbles"){ const h2 = hash2(x>>1, y>>1, sd+9); c = h2 < 0.2 ? col.sandDark : h2 < 0.45 ? mix(col.sand, col.sandDark, 0.5) : h2 > 0.9 ? col.sandLight : col.sand; if (hh < 0.08) c = col.sandLight; }
       else c = hh < 0.05 ? col.sandDark : hh > 0.975 ? col.sandLight : col.sand;
       if (ld >= 5 && ld < 7 && hh < 0.18) c = mix(col.sand, col.wet, 0.5);
+      if (WX.wet) c = mix(c, col.wet, 0.4);
     } else if (t === 2){
-      const st = B.rock.style;
+      const shp = shapes[shapeOf[i]], st = (shp && shp.style) || B.rock.style, RC = st === "ice" ? ICEC : rockC;
       const edge = rd[i] <= 1;
       const L = (x>0&&y>0 ? rh(i-W-1) : 0) - (x<W-1&&y<H-1 ? rh(i+W+1) : 0);
       const n = fbm(x*0.25, y*0.25, sd+30);
-      c = rockC[0];
-      if (st === "lava"){ c = n > 0.62 ? rockC[1] : n < 0.32 ? rockC[2] : rockC[0]; }
-      else if (st === "basalt"){ c = ((x + ((y>>1)&1)*2) % 4 === 0 || y % 3 === 0) ? mix(rockC[0], rockC[2], 0.4) : rockC[0]; if (L > 0.2) c = rockC[1]; else if (L < -0.2) c = rockC[2]; }
-      else if (st === "sandstone"){ const band = Math.floor(rd[i]*0.6 + n*3) % 2; c = band ? rockC[0] : mix(rockC[0], rockC[1], 0.6); if (L > 0.25) c = rockC[1]; else if (L < -0.25) c = rockC[2]; }
-      else if (st === "karst"){ c = vnoise(x*0.8, y*0.12, sd+33) > 0.7 ? [176,122,74] : n > 0.6 ? rockC[1] : rockC[0]; if (L < -0.2) c = rockC[2]; }
-      else if (st === "ironshore"){ c = hash2(x,y,sd+34) < 0.3 ? rockC[2] : n > 0.55 ? rockC[1] : rockC[0]; }
+      c = RC[0];
+      if (st === "lava"){ c = n > 0.62 ? RC[1] : n < 0.32 ? RC[2] : RC[0]; }
+      else if (st === "basalt"){ c = ((x + ((y>>1)&1)*2) % 4 === 0 || y % 3 === 0) ? mix(RC[0], RC[2], 0.4) : RC[0]; if (L > 0.2) c = RC[1]; else if (L < -0.2) c = RC[2]; }
+      else if (st === "sandstone"){ const band = Math.floor(rd[i]*0.6 + n*3) % 2; c = band ? RC[0] : mix(RC[0], RC[1], 0.6); if (L > 0.25) c = RC[1]; else if (L < -0.25) c = RC[2]; }
+      else if (st === "karst"){ c = vnoise(x*0.8, y*0.12, sd+33) > 0.7 ? [176,122,74] : n > 0.6 ? RC[1] : RC[0]; if (L < -0.2) c = RC[2]; }
+      else if (st === "ironshore"){ c = hash2(x,y,sd+34) < 0.3 ? RC[2] : n > 0.55 ? RC[1] : RC[0]; }
+      else if (st === "ice"){ if (L > 0.16) c = RC[1]; else if (L < -0.16) c = RC[2]; if (Math.abs(vnoise(x*0.18, y*0.18, sd+38)-0.5) < 0.02) c = mix(c, RC[2], 0.5); }
       else { // granite / limestone
-        if (L > 0.22) c = rockC[1]; else if (L < -0.22) c = rockC[2];
-        if (Math.abs(vnoise(x*0.12, y*0.12, sd+35)-0.5) < 0.025) c = mix(c, rockC[2], 0.7);
+        if (L > 0.22) c = RC[1]; else if (L < -0.22) c = RC[2];
+        if (Math.abs(vnoise(x*0.12, y*0.12, sd+35)-0.5) < 0.025) c = mix(c, RC[2], 0.7);
         if (B.rock.lichen && hash2(x,y,sd+36) < 0.03) c = [214,150,60];
       }
       const vegDepth = st === "karst" ? 3 : st === "limestone" ? 5 : st === "granite" ? 9 : 6;
-      if (rv && rd[i] > vegDepth && n > (st === "karst" ? 0.3 : 0.5) && st !== "ironshore") c = n > 0.62 ? mix(rv, WHITE, 0.15) : (hash2(x,y,sd+37) < 0.3 ? mix(rv, BLACK, 0.25) : rv);
-      if (edge) c = mix(rockC[2], BLACK, 0.2);
+      if (rv && rd[i] > vegDepth && n > (st === "karst" ? 0.3 : 0.5) && st !== "ironshore" && st !== "ice") c = n > 0.62 ? mix(rv, WHITE, 0.15) : (hash2(x,y,sd+37) < 0.3 ? mix(rv, BLACK, 0.25) : rv);
+      if (edge) c = st === "ice" ? [120,176,204] : mix(RC[2], BLACK, 0.2);
     } else if (t === 3){
       const st = B.veg.style;
       const n = vnoise(x*0.5, y*0.5, sd+20) + hash2(x,y,sd+21)*0.25;
@@ -375,6 +493,20 @@ function makeScene(seed, W, H, opts){
     } else if (t === 4){
       const st = B.back.style;
       if (st === "lawn"){ c = Math.floor((x*0.35 + y)/6) % 2 ? backC[0] : backC[1]; if (hash2(x,y,sd+23) < 0.03) c = backC[2]; }
+      else if (st === "fields"){
+        const sk = 0.12, xr = x + y*sk, yr = y - x*sk*0.6, rh = 26*FQ, row = Math.floor(yr/rh), cw = (34 + 26*hash2(row, 1, sd+80))*FQ;
+        const xo = xr + hash2(row, 2, sd+80)*cw, col2 = Math.floor(xo/cw), fy = ((yr % rh) + rh) % rh, fx = ((xo % cw) + cw) % cw;
+        const id = row*7919 + col2, hedge = fy < 1.6*FQ || fx < 1.6*FQ;
+        if (hedge) c = (hash2(x,y,sd+82) < 0.5) ? [52,78,40] : [66,94,48];
+        else { const k = Math.floor(hash2(id, 3, sd+83)*FIELDS.length); c = FIELDS[k]; if (k >= 4 && (Math.floor(fy) % 3) === 0) c = mix(c, BLACK, 0.12); else if (hash2(x,y,sd+84) < 0.04) c = mix(c, BLACK, 0.08); }
+      }
+      else if (st === "dunes"){
+        const hgt = (a,b) => fbm(a*0.005/FQ + b*0.003, b*0.04/FQ, sd+85) + 0.25*vnoise(a*0.02/FQ, b*0.09/FQ, sd+86);
+        const L = hgt(x, y-1) - hgt(x, y+1);
+        c = L > 0.012 ? backC[1] : L < -0.016 ? backC[2] : backC[0];
+        if (L < -0.016 && hgt(x, y-2) - hgt(x, y) > 0.012) c = mix(backC[1], WHITE, 0.25);
+        if (((x*0.15 + y*1.6 + hgt(x,y)*40) % 5) < 0.8) c = mix(c, backC[2], 0.18);
+      }
       else if (st === "desert"){ c = hash2(x,y,sd+26) < 0.06 ? backC[1] : backC[0]; if (vnoise(x*0.4,y*0.4,sd+27) > 0.82 && hash2(x,y,sd+28) < 0.5) c = backC[2]; }
       else if (st === "village"){ const n = vnoise(x*0.12,y*0.12,sd+29); c = n > 0.74 ? mix(backC[0], backC[2], 0.55) : (hash2(x,y,sd+29) < 0.07 ? backC[1] : backC[0]); if (n > 0.82 && hash2(x,y,sd+31) < 0.4) c = backC[2]; }
       else { const n = vnoise(x*0.35, y*0.35, sd+30); c = n < 0.4 ? backC[2] : n < 0.75 ? backC[0] : backC[1]; }
@@ -383,6 +515,7 @@ function makeScene(seed, W, H, opts){
       if (B.path === "boardwalk"){ c = (x % 3 === 0) ? pathC[1] : pathC[0]; if (ry === 0 || ry === pathH-1) c = pathC[2]; }
       else { const row = Math.floor(ry/3), joint = (x + (row%2 ? 4 : 0)) % 8 === 0 || ry % 3 === 0; c = (ry === 0 || ry === pathH-1) ? pathC[1] : joint ? mix(pathC[0], pathC[1], 0.6) : pathC[0]; }
     }
+    if (WX.snowCover && t !== 5) c = mix(c, [238,242,246], WX.snowCover*(0.55 + 0.45*vnoise(x*0.2, y*0.2, sd+87)));
     base[i] = pack(c);
   }
 
@@ -395,9 +528,9 @@ function makeScene(seed, W, H, opts){
   const inB = (x,y) => x>=0 && y>=0 && x<W && y<H;
   const bset = (x,y,c) => { x=Math.round(x); y=Math.round(y); if (inB(x,y)) base[y*W+x] = pack(c); };
   const oset = (x,y,c) => { x=Math.round(x); y=Math.round(y); if (inB(x,y)) over[y*W+x] = pack(c); };
-  const cset = (x,y,c) => { x=Math.round(x); y=Math.round(y); if (inB(x,y)) canopy[y*W+x] = pack(c); };
+  const cset = (x,y,c) => { x=Math.round(x); y=Math.round(y); if (WX.snowCover) c = mix(c, [236,240,244], 0.45*WX.snowCover); if (inB(x,y)) canopy[y*W+x] = pack(c); };
   const shadeAt = (x,y,a) => { x=Math.round(x); y=Math.round(y); if (!inB(x,y)) return; const i=y*W+x; if (T[i]===0) { wshade[i] = 1; return; } base[i] = pack(mix(unpack(base[i]), SHADOW, a)); };
-  const amt = TOD.amt;
+  const amt = TOD.amt * (WX.amt ?? 1);
   const stamp = (grid, x0, y0, colors, setter=bset) => { for (let r=0;r<grid.length;r++) for (let c=0;c<grid[r].length;c++){ const ch = grid[r][c]; if (ch==='.') continue; const cc = colors[ch]; if (cc) setter(x0+c, y0+r, cc); } };
   function freeRect(x0,y0,w,h,types,pad=1){
     x0=Math.round(x0); y0=Math.round(y0);
@@ -423,14 +556,14 @@ function makeScene(seed, W, H, opts){
   const LYING = [".HHH.",".KKK.","KUUUK","KKKKK",".BBB.",".K.K.",".K.K.",".K.K.",".K.K."];
   function towel(x,y,fab){
     const r = roll();
-    if (night) return;
+    if (night || r[0] > (WX.people ?? 1)) return;
     for (let yy=0;yy<11;yy++) for (let xx=0;xx<5;xx++) bset(x+xx, y+yy, xx%2 ? fab[0] : fab[1]);
     if (r[0] < 0.8){ const sk = SKIN[Math.floor(r[1]*SKIN.length)], suit = CLOTH[Math.floor(r[2]*CLOTH.length)];
       stamp(LYING, x, y+1, { H: HAIR[Math.floor(r[3]*HAIR.length)], K: sk, U: r[3] < 0.5 ? suit : sk, B: suit }); }
   }
   function umbrella(cx, cy, r, fab, style){
     const off = R()*6.28;
-    if (night){ const nc = fab ? mix(fab[0], BLACK, 0.2) : [150,116,66]; if (style === "straw") { for (let y=-r;y<=r;y++) for (let x=-r;x<=r;x++) if (x*x+y*y <= r*r) bset(cx+x, cy+y, (Math.floor(Math.hypot(x,y)*1.2)%2) ? [206,170,104] : [182,144,82]); return; } for (let y=-1;y<=1;y++) for (let x=-1;x<=1;x++) bset(cx+x, cy+y, nc); return; }
+    if (night || WX.rain || WX.snow){ const nc = fab ? mix(fab[0], BLACK, 0.2) : [150,116,66]; if (style === "straw") { for (let y=-r;y<=r;y++) for (let x=-r;x<=r;x++) if (x*x+y*y <= r*r) bset(cx+x, cy+y, (Math.floor(Math.hypot(x,y)*1.2)%2) ? [206,170,104] : [182,144,82]); return; } for (let y=-1;y<=1;y++) for (let x=-1;x<=1;x++) bset(cx+x, cy+y, nc); return; }
     for (let y=-r;y<=r;y++) for (let x=-r;x<=r;x++) if (x*x+y*y <= r*r) shadeAt(cx+x+SV[0]*0.8, cy+y+SV[1]*0.8, amt);
     for (let y=-r;y<=r;y++) for (let x=-r;x<=r;x++){
       const d2 = x*x+y*y; if (d2 > r*r) continue;
@@ -445,7 +578,7 @@ function makeScene(seed, W, H, opts){
   }
   function lounger(x,y,c){ const r = roll(); for (let yy=0;yy<7;yy++) for (let xx=0;xx<3;xx++) shadeAt(x+xx+SV[0]*0.4, y+yy+SV[1]*0.4, amt*0.7);
     for (let yy=0;yy<7;yy++) for (let xx=0;xx<3;xx++) bset(x+xx, y+yy, (xx===0||xx===2) ? [236,236,232] : (yy < 2 ? mix(c, WHITE, 0.3) : c));
-    if (!night && r[0] < 0.55){ const sk = SKIN[Math.floor(r[1]*SKIN.length)]; bset(x+1, y+1, HAIR[Math.floor(r[2]*HAIR.length)]); bset(x+1, y+2, sk); bset(x+1, y+3, CLOTH[Math.floor(r[3]*CLOTH.length)]); bset(x+1, y+4, sk); bset(x+1, y+5, sk); } }
+    if (!night && !WX.rain && r[0] < 0.55*(WX.people ?? 1)){ const sk = SKIN[Math.floor(r[1]*SKIN.length)]; bset(x+1, y+1, HAIR[Math.floor(r[2]*HAIR.length)]); bset(x+1, y+2, sk); bset(x+1, y+3, CLOTH[Math.floor(r[3]*CLOTH.length)]); bset(x+1, y+4, sk); bset(x+1, y+5, sk); } }
 
   // ================= STRUCTURES =================
   const boats = [];           // moving / anchored boats
@@ -550,6 +683,37 @@ function makeScene(seed, W, H, opts){
     }
   }
 
+  // research station on the snow
+  if (R() < (S.station || 0)){
+    const cx0 = range(W*0.2, W*0.8), n = 4 + Math.floor(R()*4);
+    for (let k=0;k<n;k++){
+      const w = Math.round(range(8, 15)*FQ), h = Math.round(range(6, 9)*FQ), c = pick([[200,62,44],[226,140,44],[60,92,140],[214,206,188]]);
+      const x = Math.round(cx0 + range(-40, 40)*FQ), xi = clamp(x,0,W-1), y = Math.round(vegEnd[xi] + range(6, 40)*FQ);
+      if (!freeRect(x, y, w, h, [4], 1)) continue;
+      mark(x, y, w, h); shadowRect(x, y, w, h, 0.6);
+      for (let yy=0;yy<h;yy++) for (let xx=0;xx<w;xx++) bset(x+xx, y+yy, (yy===0||xx===0) ? mix(c,WHITE,0.2) : (yy===h-1||xx===w-1) ? mix(c,BLACK,0.25) : c);
+      villaLights.push({ x: x + (w>>1), y: y + h, window: true, on: true });
+    }
+  }
+
+  // shipwreck rusting in the surf
+  if (R() < (S.wreck || 0)){
+    const x0 = range(W*0.25, W*0.75), L = range(44, 60)*FQ, Bw = range(9, 12)*FQ, ang = range(-0.6, 0.6) + (R() < 0.5 ? 0 : Math.PI);
+    const y0 = shoreAt(x0) - range(4, 12)*FS, ca = Math.cos(ang), sa = Math.sin(ang), rad = L/2 + Bw + 4;
+    for (let yy=-rad; yy<=rad; yy++) for (let xx=-rad; xx<=rad; xx++){
+      const u = xx*ca + yy*sa, v = -xx*sa + yy*ca, un = u/(L/2);
+      const X = Math.round(x0+xx), Y = Math.round(y0+yy); if (!inB(X,Y)) continue;
+      const hw = Math.abs(un) > 1.05 ? -1 : Bw/2 * (un > 0.5 ? Math.sqrt(Math.max(0, 1 - ((un-0.5)/0.5)**2)) : 1);
+      if (Math.abs(v) > hw){ if (T[Y*W+X] === 0 && Math.abs(v) < Math.max(hw,0) + 3 && Math.abs(un) < 1.15) extraFoam[Y*W+X] = 1; continue; }
+      let c;
+      if (Math.abs(v) > hw - 1.3) c = hash2(X,Y,sd+96) < 0.3 ? [168,96,56] : [118,64,42];
+      else if ((un < -0.55 && hash2(X,Y,sd+95) < 0.55) || vnoise(X*0.25, Y*0.25, sd+97) > 0.68) continue;
+      else if (Math.round(u) % Math.max(3, Math.round(4*FQ)) === 0) c = [96,56,38];
+      else c = hash2(X,Y,sd+98) < 0.2 ? [150,90,58] : [132,80,52];
+      over[Y*W+X] = pack(c);
+    }
+  }
+
   // ================= PROPS =================
   const Pr = B.props || {};
   // beached catamaran
@@ -635,6 +799,23 @@ function makeScene(seed, W, H, opts){
     if (!inB(Math.round(x), Math.round(y)) || T[Math.round(y)*W+Math.round(x)] !== 1) continue;
     for (let u=-len/2; u<=len/2; u+=0.5) for (let v=-w/2; v<=w/2; v+=0.5) shadeAt(x+ca*u-sa*v+SV[0]*0.3, y+sa*u+ca*v+SV[1]*0.3, amt*0.8);
     for (let u=-len/2; u<=len/2; u+=0.5) for (let v=-w/2; v<=w/2; v+=0.5){ const end = Math.abs(u) > len/2-1; bset(x+ca*u-sa*v, y+sa*u+ca*v, end ? [150,140,124] : v > 0 ? [176,168,152] : [214,206,190]); }
+  }
+  // a row of beach huts along the back of the sand
+  if (Pr.huts){
+    const hw = Math.round(7*FQ), hh = Math.round(8*FQ), cols = [[214,86,80],[90,150,200],[240,200,80],[120,180,130],[236,236,230],[230,150,170],[80,110,170]];
+    for (let x = range(8, 30); x < W - hw; x += hw + 2){
+      const X = Math.round(x), xi = clamp(X,0,W-1), y = Math.round(sandEnd[xi] - hh - 3), c = cols[Math.floor(R()*cols.length)];
+      if (vnoise(x*0.01, 3, sd+99) < 0.3 || !freeRect(X, y, hw, hh, [1], 0)) continue;
+      mark(X, y, hw, hh); shadowRect(X, y, hw, hh, 0.5);
+      for (let yy=0;yy<hh;yy++) for (let xx=0;xx<hw;xx++) bset(X+xx, y+yy, yy < hh/2 ? mix(c, WHITE, 0.15) : (yy === hh-1 ? mix(c, BLACK, 0.3) : mix(c, BLACK, 0.12)));
+      for (let xx=0;xx<hw;xx++) bset(X+xx, y + Math.floor(hh/2), [240,240,236]);
+    }
+  }
+  // 4x4 tracks running along the beach
+  if (Pr.tracks){
+    const off = H*B.sandFrac*range(0.35, 0.6), ph = R()*6.28;
+    for (let x=0;x<W;x++){ const y = shore[x] + off + Math.sin(x*0.012/FQ + ph)*8*FQ;
+      for (const d of [0, 4*FQ]){ const Y = Math.round(y + d); if (inB(x,Y) && T[Y*W+x] === 1 && bay(x,Y) < 0.8) base[Y*W+x] = pack(mix(unpack(base[Y*W+x]), col.sandDark, 0.6)); } }
   }
   // fire pits
   const firepits = [];
@@ -742,6 +923,7 @@ function makeScene(seed, W, H, opts){
     else if (type === "bush") broadTree(Math.round(x), Math.round(y), Math.round(range(2, 3.6)*TS), (TB.bush || ["#56603a","#6c7848","#8e9660"]).map(hex));
     else if (type === "cactus") cactus(Math.round(x), Math.round(y));
   }
+  if (river){ for (let k=0, n=Math.round(H/4); k<n; k++){ const y = vegEnd[clamp(Math.round(river.mouthX),0,W-1)] + R()*(H - vegEnd[clamp(Math.round(river.mouthX),0,W-1)]); const side = R() < 0.5 ? -1 : 1, x = river.cxAt(y) + side*(river.wAt(y)/2 + range(1, 5)*FQ); const i = clamp(Math.round(y),0,H-1)*W + clamp(Math.round(x),0,W-1); if (T[i] === 3 || T[i] === 4) broadTree(Math.round(x), Math.round(y), Math.round(range(3, 6)*TS), ["#1f4a2a","#2c6034","#467a44"].map(hex)); else { R(); R(); } } }
   if (TB.edge){ const [type, dens] = TB.edge; for (let k=0, n=cnt(dens); k<n; k++){ const x = R()*W; plantTree(type, x, sandEnd[clamp(Math.round(x),0,W-1)] + (R()-0.6)*14); } }
   if (TB.back){
     const area = (W*H)/(320*180);
@@ -786,7 +968,7 @@ function makeScene(seed, W, H, opts){
   const A = B.animals || {}, Bo = B.boats || {}, Pe = B.people || {};
 
   // boats
-  const MOVING = { canoe:[1,[6,10],[24,40]], catamaran:[.85,[4,7],[40,70]], sup:[1,[1.5,3.5],[10,30]], kayak:[1,[2,4],[8,30]], yacht:[.3,[5,8],[30,70]], sailboat:[.5,[3,6],[24,70]], rowboat:[.4,[1.5,2.5],[8,26]], jetski:[1,[16,24],[16,50]], longtail:[.8,[6,10],[14,50]], seaplane:[.4,[6,9],[30,60]], dhoni:[.7,[4,7],[24,60]], trawler:[.8,[3,5],[40,80]], rib:[1,[8,12],[10,30]], panga:[.7,[6,10],[14,50]], caique:[.6,[3,6],[14,50]] };
+  const MOVING = { canoe:[1,[6,10],[24,40]], catamaran:[.85,[4,7],[40,70]], sup:[1,[1.5,3.5],[10,30]], kayak:[1,[2,4],[8,30]], yacht:[.3,[5,8],[30,70]], sailboat:[.5,[3,6],[24,70]], rowboat:[.4,[1.5,2.5],[8,26]], jetski:[1,[16,24],[16,50]], longtail:[.8,[6,10],[14,50]], seaplane:[.4,[6,9],[30,60]], dhoni:[.7,[4,7],[24,60]], trawler:[.8,[3,5],[40,80]], rib:[1,[8,12],[10,30]], panga:[.7,[6,10],[14,50]], caique:[.6,[3,6],[14,50]], ship:[.6,[2.5,4],[50,90]], zodiac:[1,[7,11],[10,40]] };
   for (const ty in Bo){
     const n = cnt(Bo[ty]);
     for (let k=0;k<n;k++){
@@ -831,6 +1013,7 @@ function makeScene(seed, W, H, opts){
   addCritter("manta", between(A.mantas), 12*FS, 60*FS);
   addCritter("shark", between(A.sharks), 4, 22*FS);
   addCritter("ray", between(A.rays), 3, 14*FQ);
+  for (let k=0, n=between(A.crocs); k<n && river; k++){ for (let j=0;j<400;j++){ const x = Math.floor(R()*W), y = Math.floor(R()*H), i = y*W+x; if (isRiv[i] && dist[i] > 2){ critters.push({ kind:"croc", x, y, r: range(2, 5), w: (R()<0.5?-1:1)*range(0.05, 0.12), ph: R()*6.28 }); break; } } }
   for (let k=0, n=cnt(A.fish); k<n; k++){ const pt = findWater(6, 40, rockNear); if (pt) critters.push({ kind:"school", x: pt[0], y: pt[1], r: range(4, 10), w: range(0.3, 0.6)*(R()<0.5?-1:1), ph: R()*6.28, n: 10 + Math.floor(R()*12) }); }
   // hauled-out seals / sea lions on rocks or sand
   const pinnipeds = [];
@@ -838,7 +1021,8 @@ function makeScene(seed, W, H, opts){
     const n = between(A[key]);
     for (let k=0;k<n;k++){
       let spot = null;
-      for (let j=0;j<200;j++){ const x = Math.floor(R()*W), y = Math.floor(R()*H), i = y*W+x; if (T[i] === 2 && rd[i] > 1.5 && rd[i] < 6) { spot = [x,y,"rock"]; break; } }
+      if (B.sealBeach && R() < 0.85){ const x = range(W*0.05, W*0.95); spot = [Math.round(x), Math.round(shoreAt(x) + range(2, H*B.sandFrac*0.5)), "sand"]; }
+      for (let j=0;j<200 && !spot;j++){ const x = Math.floor(R()*W), y = Math.floor(R()*H), i = y*W+x; if (T[i] === 2 && rd[i] > 1.5 && rd[i] < 6) { spot = [x,y,"rock"]; break; } }
       if (!spot || R() < 0.3){ const pt = findWater(4, 30); if (pt) spot = [pt[0], pt[1], "water"]; }
       if (spot) pinnipeds.push({ kind, x: spot[0], y: spot[1], on: spot[2], ph: R()*6.28, dir: R()<0.5?-1:1 });
     }
@@ -879,7 +1063,7 @@ function makeScene(seed, W, H, opts){
   for (let i=0;i<gw*gh;i++){ cox[i]=R()*g; coy[i]=R()*g; cph[i]=R()*6.28; }
   const ptX = new Float32Array(gw*gh), ptY = new Float32Array(gw*gh);
   const breakN = new Float32Array(W*4); for (let i=0;i<breakN.length;i++) breakN[i] = vnoise(i*0.08, 1.3, sd+50);
-  const surfAmp = B.surf, waveP = (11 + surfAmp*3)*FQ, waveV = (4.5 + surfAmp*1.5)*FQ, surfZone = (18 + surfAmp*16)*FS;
+  const surfAmp = B.surf*(WX.surf || 1), waveP = (11 + surfAmp*3)*FQ, waveV = (4.5 + surfAmp*1.5)*FQ, surfZone = (18 + surfAmp*16)*FS;
 
   // ================= DRAW =================
   function draw(t, out, still){
@@ -893,6 +1077,7 @@ function makeScene(seed, W, H, opts){
     for (let j=0;j<gh;j++) for (let i=0;i<gw;i++){ const k=j*gw+i, ph=cph[k]+t*0.8; ptX[k]=(i-1)*g+cox[k]+Math.cos(ph)*g*0.3; ptY[k]=(j-1)*g+coy[k]+Math.sin(ph*1.3)*g*0.3; }
     for (let n=0;n<waterIdx.length;n++){
       const idx = waterIdx[n], dn = waterDn[n], x = idx % W, y = (idx / W) | 0;
+      if (isRiv[idx]){ if (hash2(x, y, Math.floor(t*2)) < 0.004) out[idx] = pack(mix(unpack(out[idx]), WHITE, 0.3)); continue; }
       let c = null;
       if (dn < 22){
         const ci = Math.floor(x/g)+1, cj = Math.floor(y/g)+1;
@@ -914,6 +1099,8 @@ function makeScene(seed, W, H, opts){
       const swash = 2.2 + 1.6*Math.sin(t*0.9 + x*0.035);
       if (dn < swash) c = mix(c || unpack(out[idx]), col.foam, dn < swash - 1 ? (bay(x,y) < 0.5 ? 0.55 : 0.2) : 0.75);
       if (nearRock[idx] && dn < 3 && Math.sin(t*2.1 + x*0.35 + y*0.25) > 0.1) c = mix(c || unpack(out[idx]), col.foam, 0.7);
+      if (WX.whitecaps && dn > surfZone && hash2(x>>1, y>>1, Math.floor(t*2) + sd) < 0.012) c = mix(c || unpack(out[idx]), col.foam, 0.8);
+      if (extraFoam[idx] && Math.sin(t*2.6 + x*0.4 + y*0.3) > 0) c = mix(c || unpack(out[idx]), col.foam, 0.75);
       if (wshade[idx]) c = mix(c || unpack(out[idx]), SHADOW, amt*0.9);
       if (c) out[idx] = pack(c);
     }
@@ -932,7 +1119,7 @@ function makeScene(seed, W, H, opts){
       }
       const x = cr.x + Math.cos(th)*cr.r, y = cr.y + Math.sin(th)*cr.r*0.6;
       let hx = -Math.sin(th)*Math.sign(cr.w), hy = Math.cos(th)*0.6*Math.sign(cr.w); const hl = Math.hypot(hx,hy)||1; hx/=hl; hy/=hl;
-      const rr = cr.kind === "manta" ? 9 : cr.kind === "shark" ? 7 : 5;
+      const rr = cr.kind === "manta" ? 9 : cr.kind === "shark" || cr.kind === "croc" ? 7 : 5;
       for (let yy=-rr; yy<=rr; yy++) for (let xx=-rr; xx<=rr; xx++){
         const a = xx*hx + yy*hy, b = -xx*hy + yy*hx;
         let c = null, al = 0.82;
@@ -954,6 +1141,11 @@ function makeScene(seed, W, H, opts){
           if (a > -6 && a < 6 && Math.abs(bb) < Math.max(0.4, hw)) c = (a > 4.6 || a < -5) ? [40,44,50] : [104,114,124];
           if (Math.abs(a) < 1 && Math.abs(bb) < 3.5 && Math.abs(bb) > 1) c = [90,100,110];
           al = 0.55;
+        } else if (cr.kind === "croc"){
+          const tw = Math.sin(t*1.5 + a*0.6 + cr.ph)*0.4*(a < 0 ? -a/5 : 0), bb = b - tw, hw = a > 3 ? 0.8 : a > -2 ? 1.3 : Math.max(0.3, 1.3 + (a+2)*0.25);
+          if (a > -7 && a < 5 && Math.abs(bb) < hw) c = (Math.abs(bb) < 0.5 && Math.round(a) % 2 === 0) ? [44,52,32] : [70,82,50];
+          if (a > -1 && a < 1.5 && Math.abs(bb) > 1 && Math.abs(bb) < 2.4) c = [62,72,44];
+          al = 0.9;
         } else if (cr.kind === "ray"){
           if (a*a + b*b < 10) c = (Math.abs(a) + Math.abs(b)) < 1.5 ? [150,130,100] : [118,98,78];
           else if (a < -2.5 && a > -8 && Math.abs(b) < 0.5) c = [100,84,66];
@@ -1043,7 +1235,7 @@ function makeScene(seed, W, H, opts){
     }
 
     // --- swimmers, snorkelers, surfers ---
-    const visible = v => !night || v < 0.12;
+    const crowdV = (night ? 0.12 : 1) * (WX.people ?? 1), visible = v => v < crowdV;
     for (const sn of snorkelers){ if (!visible(sn.vis)) continue;
       const x = sn.x + Math.sin(t*0.15 + sn.ph)*4 + t*sn.drift*0.05, y = sn.y + Math.cos(t*0.12 + sn.ph)*2, kick = Math.sin(t*6 + sn.ph) > 0 ? 1 : 0;
       plotW(x, y+1, sn.suit, 0.75); plotW(x, y+2, sn.suit, 0.75); plotW(x-1, y+1, sn.skin, 0.6); plotW(x+1, y+1, sn.skin, 0.6);
@@ -1100,7 +1292,7 @@ function makeScene(seed, W, H, opts){
       if (b.anchored){ x = b.x; y = b.y + (b.beached ? 0 : Math.sin(t*1.2 + b.ph)*0.3); if (!b.beached) ang = b.ang + Math.sin(t*0.3 + b.ph)*0.05; }
       else { x = wrapX(b.x0 + b.vx*t); y = shoreAt(x) - b.d; moving = true; }
       const ty = b.type, onW = !b.beached;
-      if (moving && ty !== "seaplane") wake(x, y, ang, BOATLEN[ty] || 10, ty === "jetski" || ty === "rib" ? 0.4 : 0.28, ty === "yacht" ? 34 : ty === "jetski" ? 18 : 22);
+      if (moving && ty !== "seaplane") wake(x, y, ang, BOATLEN[ty] || 10, ty === "jetski" || ty === "rib" ? 0.4 : 0.28, ty === "yacht" || ty === "ship" ? 34 : ty === "jetski" ? 18 : 22);
       if (!moving && !b.beached && hash2(Math.floor(t*2), b.ph*100|0, 1) < 0.3) plotW(x + Math.cos(ang)*(BOATLEN[ty]||10)/2, y + Math.sin(ang)*(BOATLEN[ty]||10)/2, col.foam, 0.5);
       const rad = (BOATLEN[ty] || 12)/2 + 8;
       const people = b.people;
@@ -1154,6 +1346,12 @@ function makeScene(seed, W, H, opts){
       } else if (ty === "trawler"){ const L=22, Bm=7;
         fn = (u,v) => { if (Math.abs(u) < 0.6 && Math.abs(v) < 10 && Math.abs(v) > Bm/2) return [70,70,70]; const hw = hullW(u,L,Bm,0.4); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(v) > hw-1) return [40,70,120];
           if (u > -L*0.05 && u < L*0.25 && Math.abs(v) < hw-1.2) return u > L*0.18 ? [40,50,60] : [240,240,236]; return [150,150,140]; };
+      } else if (ty === "ship"){ const L=60, Bm=13;
+        fn = (u,v) => { const hw = hullW(u,L,Bm,0.55); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(v) > hw-1.2) return [150,40,34];
+          if (u > -L*0.42 && u < L*0.05 && Math.abs(v) < hw-2){ if (u > -L*0.02) return [40,50,62]; return (Math.round(u) % 4 === 0 && Math.abs(v) > hw-3.5) ? [60,70,84] : [238,238,234]; }
+          if (u > L*0.05 && u < L*0.4 && Math.abs(v) < 1) return [200,200,196]; return [74,84,96]; };
+      } else if (ty === "zodiac"){ const L=8, Bm=4;
+        fn = (u,v) => { const hw = hullW(u,L,Bm,0.3); if (hw < 0 || Math.abs(v) > hw) return null; if (Math.abs(v) > hw-1 || u > L/2-1.5) return [70,72,78]; if (Math.abs(u) < 2.5 && Math.abs(v) < 1) return Math.round(u) % 2 ? [240,110,40] : [230,90,30]; return [40,42,46]; };
       } else if (ty === "seaplane" || ty === "seaplaneDock"){ const L=20;
         fn = (u,v) => { if (Math.abs(u - L*0.1) < 1.6 && Math.abs(v) < 13) return Math.abs(v) > 11 ? [200,50,40] : [244,244,240]; if (Math.abs(u + L*0.42) < 1 && Math.abs(v) < 4) return [244,244,240];
           if (Math.abs(u) <= L/2 && Math.abs(v) < 1.3*(u > L*0.4 ? (L/2-u)/(L*0.1) : 1)) return Math.abs(v) < 0.5 ? [44,96,182] : [240,240,236];
@@ -1214,23 +1412,74 @@ function makeScene(seed, W, H, opts){
       else { x = wrapX(bd.x0 + bd.vx*t); y = bd.y0 + Math.sin(t*0.5 + bd.ph)*4 + bd.vy*t*0.05; }
       if (y < 0 || y >= H) continue;
       const flap = Math.floor(t*(bd.kind === "pelican" ? 3 : 6) + bd.ph) % 2;
-      const c = bd.kind === "pelican" ? [120,100,80] : night ? [200,200,210] : [250,250,250], tip = bd.kind === "pelican" ? [60,50,40] : [70,70,76];
+      const BC = BIRDC[bd.kind], c = BC ? BC[0] : night ? [200,200,210] : [250,250,250], tip = BC ? BC[1] : [70,70,76];
       plot(x + SV[0]*3 + 8, y + SV[1]*3 + 12, SHADOW, 0.22);
       plot(x, y, c); plot(x-1, y - flap, c); plot(x+1, y - flap, c); plot(x-2, y - flap*0 + (flap ? -1 : 1)*0, tip); plot(x+2, y, tip);
       if (bd.kind === "pelican"){ plot(x-3, y, tip); plot(x+3, y, tip); plot(x, y-1, [230,200,120]); }
     }
 
+    // --- weather (drawn before the light grade, so fog and cloud take on the time of day) ---
+    if ((WX.clouds && !WX.cloudsFlat) || WX.fog){
+      const step = 2, cw = Math.ceil(W/step), ch = Math.ceil(H/step), wind = 5*FQ, cs = 0.010/FQ;
+      for (let by=0; by<ch; by++) for (let bx=0; bx<cw; bx++){
+        const X = bx*step, Y = by*step;
+        let shade = 0, cloud = 0, fog = 0;
+        if (WX.clouds && !WX.cloudsFlat){
+          const n = fbm((X - t*wind)*cs, Y*cs*1.5, sd+90), ns = fbm((X - SV[0]*9*FQ - t*wind)*cs, (Y - SV[1]*9*FQ)*cs*1.5, sd+90);
+          shade = ns > 0.57 ? Math.min(1, (ns-0.57)*8) : 0;
+          cloud = n > 0.63 ? Math.min(0.9, (n-0.63)*5) : 0;
+        }
+        if (WX.fog){ const n = fbm((X - t*wind*0.4)*cs*1.3, Y*cs*2.2, sd+92); fog = clamp(WX.fog*0.55 + (n - 0.45)*1.4, 0, 0.92); }
+        for (let yy=0; yy<step; yy++) for (let xx=0; xx<step; xx++){
+          const x = X+xx, y = Y+yy; if (x >= W || y >= H) continue;
+          const i = y*W+x; let c = null;
+          if (shade > 0 && shade*0.9 > bay(x,y)) c = mix(unpack(out[i]), SHADOW, amt*0.85 + 0.1);
+          if (fog > 0){ const f = Math.floor(fog*(T[i] !== 0 ? 0.75 : 1)*6 + bay(x,y))/6; if (f > 0) c = mix(c || unpack(out[i]), FOGC, f); }
+          if (cloud > 0 && cloud > bay(x,y)*0.9) c = mix(c || unpack(out[i]), [250,250,252], 0.85);
+          else if (cloud > 0 && cloud*1.6 > bay(x,y)) c = mix(c || unpack(out[i]), [250,250,252], 0.4);
+          if (c) out[i] = pack(c);
+        }
+      }
+    }
+    const fr = still ? 3 : t;
+    if (WX.rain){
+      const nR = Math.round(W*H/260*WX.rain), len = WX.rain > 1.5 ? 4 : 3;
+      for (let k=0;k<nR;k++){
+        const sp = 90 + hash2(k,3,sd)*60, x = ((hash2(k,1,sd)*W - fr*sp*0.25) % W + W) % W, y = ((hash2(k,2,sd)*H + fr*sp) % H + H) % H;
+        for (let j=0;j<len;j++) plot(x - j*0.35, y - j, [210,220,228], 0.45);
+      }
+      const slot = Math.floor(fr*3), ph = (fr*3) % 1, rr = 1 + Math.floor(ph*2);
+      for (let k=0;k<Math.round(W*H/500*WX.rain);k++){
+        const x = Math.floor(hash2(k,slot,sd+5)*W), y = Math.floor(hash2(slot,k,sd+6)*H), i = y*W+x;
+        if (T[i] === 0){ for (const [dx,dy] of [[rr,0],[-rr,0],[0,rr],[0,-rr]]) plotW(x+dx, y+dy, [200,215,225], 0.5*(1-ph)); }
+        else plot(x, y, [190,200,208], 0.35);
+      }
+    }
+    if (WX.snow){
+      for (let k=0, n=Math.round(W*H/170); k<n; k++){
+        const big = hash2(k,4,sd) < 0.2, sp = big ? 14 : 8;
+        const x = ((hash2(k,1,sd)*W + Math.sin(fr*0.8 + k)*3 + fr*3) % W + W) % W, y = ((hash2(k,2,sd)*H + fr*sp) % H + H) % H;
+        plot(x, y, [250,252,255], big ? 1 : 0.8); if (big){ plot(x+1, y, [250,252,255], 0.7); plot(x, y+1, [250,252,255], 0.7); }
+      }
+    }
+
     // --- lighting grade ---
-    const M = TOD.mul, Ad = TOD.add;
-    if (M[0] !== 1 || M[1] !== 1 || M[2] !== 1 || Ad[0] || Ad[1] || Ad[2]){
-      for (let i=0;i<N;i++){ const v = out[i]; let r = (v&255)*M[0]+Ad[0], gg = (v>>8&255)*M[1]+Ad[1], bb = (v>>16&255)*M[2]+Ad[2];
+    const M = TOD.mul, Ad = TOD.add, gr = WX.grey || 0, dk = WX.dark || 1;
+    if (gr || dk !== 1 || M[0] !== 1 || M[1] !== 1 || M[2] !== 1 || Ad[0] || Ad[1] || Ad[2]){
+      for (let i=0;i<N;i++){ const v = out[i]; let r = v&255, gg = v>>8&255, bb = v>>16&255;
+        if (gr){ const l = 0.3*r + 0.59*gg + 0.11*bb; r += (l-r)*gr; gg += (l-gg)*gr; bb += (l-bb)*gr; }
+        r = r*dk*M[0]+Ad[0]; gg = gg*dk*M[1]+Ad[1]; bb = bb*dk*M[2]+Ad[2];
         r = r > 255 ? 255 : r; gg = gg > 255 ? 255 : gg; bb = bb > 255 ? 255 : bb; out[i] = ((255<<24)|((bb|0)<<16)|((gg|0)<<8)|(r|0))>>>0; }
+    }
+
+    if (WX.lightning && !still && (t % 7.3) < 0.14){
+      for (let i=0;i<N;i++){ const v = out[i]; const r = Math.min(255, (v&255)*1.3+70), gg = Math.min(255, (v>>8&255)*1.3+72), bb = Math.min(255, (v>>16&255)*1.3+80); out[i] = ((255<<24)|((bb|0)<<16)|((gg|0)<<8)|(r|0))>>>0; }
     }
 
     // --- emissive light ---
     const tg = Math.floor(t*6);
-    for (let k=0;k<Math.round(TOD.glint*W*H/57600);k++){ const n = Math.floor(hash2(k,tg,sd)*waterIdx.length); if (waterDn[n] < 14 || wshade[waterIdx[n]]) continue; out[waterIdx[n]] = pack(TOD.glintC); }
-    const glow = (x, y, c, r, a) => { for (let dy=-r; dy<=r; dy++) for (let dx=-r; dx<=r; dx++){ const d = dx*dx+dy*dy; if (d > r*r) continue; if (bay(x+dx, y+dy) < a*(1 - d/(r*r+1))) plot(x+dx, y+dy, c, 0.35); } };
+    for (let k=0;k<Math.round(TOD.glint*(WX.glint ?? 1)*W*H/57600);k++){ const n = Math.floor(hash2(k,tg,sd)*waterIdx.length); if (waterDn[n] < 14 || wshade[waterIdx[n]]) continue; out[waterIdx[n]] = pack(TOD.glintC); }
+    const glow = (x, y, c, r, a) => { if (WX.fog || WX.rain) r = Math.round(r*1.8); for (let dy=-r; dy<=r; dy++) for (let dx=-r; dx<=r; dx++){ const d = dx*dx+dy*dy; if (d > r*r) continue; if (bay(x+dx, y+dy) < a*(1 - d/(r*r+1))) plot(x+dx, y+dy, c, 0.35); } };
     const flame = (x, y, big=1) => { const f = hash2(x, y, Math.floor(t*10)); glow(x, y-1, [255,170,80], 2+big, 0.9); plot(x, y-1, f < 0.5 ? [255,210,90] : [255,140,50]); plot(x, y-2, f < 0.3 ? [255,240,170] : [255,170,70], f < 0.7 ? 1 : 0.5); if (big > 1){ plot(x-1, y-1, [255,150,60]); plot(x+1, y-1, [255,180,70]); } };
     if (lightsOn){
       for (const [x,y] of torches) flame(x, y);
@@ -1241,7 +1490,7 @@ function makeScene(seed, W, H, opts){
         if (l.string){ plot(l.x, l.y, [[255,200,90],[255,120,120],[140,220,255]][(l.x>>1)%3]); continue; }
         glow(l.x, l.y, [255,200,120], 3, night ? 0.9 : 0.5); plot(l.x, l.y, [255,226,150]);
       }
-      if (night) for (const [x,y,ty] of navLights){ plot(x, y, [255,250,230]); if (ty === "yacht" || ty === "trawler"){ glow(Math.round(x), Math.round(y), [255,230,170], 4, 0.6); } }
+      if (night) for (const [x,y,ty] of navLights){ plot(x, y, [255,250,230]); if (ty === "yacht" || ty === "trawler" || ty === "ship"){ glow(Math.round(x), Math.round(y), [255,230,170], 4, 0.6); } }
       if (lighthouse){ const ang = t*0.8, { x, y } = lighthouse;
         const BL = 70*FS; for (let r=3; r<BL; r++) for (let w=-r*0.12; w<=r*0.12; w+=0.7){ const px = x + Math.cos(ang)*r - Math.sin(ang)*w, py = y + Math.sin(ang)*r + Math.cos(ang)*w; if (bay(Math.round(px),Math.round(py)) < 0.55*(1 - r/BL)) plot(px, py, [255,240,190], 0.45); }
         plot(x, y, [255,250,210]); glow(x, y, [255,240,190], 4, 1); }
@@ -1253,10 +1502,11 @@ function makeScene(seed, W, H, opts){
     }
   }
 
-  return { W, H, draw, biome: bk, biomeName: B.name, place: B.place, tod: opts.tod || "midday", todName: TOD.name,
+  return { W, H, draw, biome: bk, biomeName: B.name, place: B.place, tod: opts.tod || "midday", todName: TOD.name, weather: wxKey, weatherName: WX.name,
     stats: { whales: whales.filter(w => !w.calf && (whales.indexOf(w) === 0 || w.kind !== "orca" || w.K !== whales[whales.indexOf(w)-1]?.K)).length, kinds: [...new Set(whales.map(w => w.kind))] } };
 }
-const BOATLEN = { sailboat:18, yacht:30, catamaran:32, canoe:28, longtail:24, panga:16, caique:14, dhoni:26, rowboat:9, kayak:9, sup:12, jetski:6, rib:8, trawler:22, seaplane:20, seaplaneDock:20 };
+const BIRDC = { pelican:[[120,100,80],[60,50,40]], puffin:[[30,30,34],[240,120,40]], macaw:[[222,46,40],[40,92,210]], cormorant:[[38,38,42],[20,20,24]] };
+const BOATLEN = { sailboat:18, yacht:30, catamaran:32, canoe:28, longtail:24, panga:16, caique:14, dhoni:26, rowboat:9, kayak:9, sup:12, jetski:6, rib:8, trawler:22, seaplane:20, seaplaneDock:20, ship:60, zodiac:8 };
 
-if (typeof window !== "undefined") window.PixelShores = { makeScene, BIOMES, BIOME_KEYS, TODS, TOD_KEYS, biomeFor };
-if (typeof module !== "undefined") module.exports = { makeScene, BIOMES, BIOME_KEYS, TODS, TOD_KEYS, biomeFor };
+if (typeof window !== "undefined") window.PixelShores = { makeScene, BIOMES, BIOME_KEYS, TODS, TOD_KEYS, biomeFor, WEATHER, WEATHER_KEYS, weatherFor };
+if (typeof module !== "undefined") module.exports = { makeScene, BIOMES, BIOME_KEYS, TODS, TOD_KEYS, biomeFor, WEATHER, WEATHER_KEYS, weatherFor };

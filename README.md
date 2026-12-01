@@ -2,11 +2,15 @@
 
 Procedural aerial pixel-art coastlines, rendered at the exact resolution of your Mac's screen.
 
+![Sixteen coasts](docs/coasts.png)
+
 ```sh
 node render.js --list                                   # displays and coasts
 node render.js --display mbp16 --coast maui --time golden --seed 108
 node render.js --display studio --dynamic --seed 108    # 5 times of day + macOS dynamic .heic
 node render.js --display mbp14 --count 12 --sheet       # 12 random places + a contact sheet
+node render.js --display mbp16 --coast skeleton --weather fog --time morning
+node render.js --display mbp16 --weather auto --dynamic # weather that suits each coast
 ```
 
 Needs Node 18+. The `.heic` step also needs Python 3 with `pip install pillow-heif`.
@@ -31,9 +35,41 @@ Needs Node 18+. The `.heic` step also needs Python 3 with `pip install pillow-he
 
 ## Coasts
 
-`maui` Lava Point · `riviera` Riviera Cove · `caribbean` Caribbean Pier · `maldives` Lagoon Villas · `krabi` Karst Bay · `oregon` Haystack Coast · `sydney` Surf Beach · `seychelles` Granite Cove · `cape` Penguin Cove · `baja` Desert Coast · `cyclades` Cyclades Cove
+| id | coast | what's there |
+|---|---|---|
+| `maui` | Lava Point · West Maui | lava headland, cliff diver at sunset, humpbacks, outrigger canoes |
+| `riviera` | Riviera Cove · Ligurian coast | beach-club rows of matching umbrellas, terraced village, yachts |
+| `caribbean` | Caribbean Pier · Leeward Antilles | wooden pier, beach bar, stingrays, pelicans |
+| `maldives` | Lagoon Villas · Maldives atoll | overwater villas, seaplane, mantas, glowing waves at night |
+| `krabi` | Karst Bay · Andaman Sea | limestone towers, longtail boats |
+| `oregon` | Haystack Coast · Pacific Northwest | basalt sea stacks, kelp, orcas, driftwood, bonfires |
+| `sydney` | Surf Beach · Eastern Australia | big surf, surfers, flags and lifeguard tower, ocean rock pool |
+| `seychelles` | Granite Cove · Seychelles | pink granite boulders, giant tortoises |
+| `cape` | Penguin Cove · Cape Peninsula | penguin colony, boulders, southern right whales |
+| `baja` | Desert Coast · Baja California | cacti, palapas, gray whales, sea lions |
+| `cyclades` | Cyclades Cove · Aegean islands | whitewashed village with blue domes, fishing caïques |
+| `iceland` | Black Sand · South Iceland | black sand, basalt stacks, puffins, heavy surf |
+| `antarctic` | Ice Coast · Antarctic Peninsula | icebergs and floes, penguins, research station, expedition ship |
+| `costarica` | River Mouth · Pacific Costa Rica | river plume, mangroves, crocodiles, macaws, surfers |
+| `cornwall` | Cornish Cove · Cornwall | hedgerow field patchwork, beach huts, surf |
+| `skeleton` | Skeleton Coast · Namibia | dune ridges, shipwreck in the surf, fur seal colony |
 
 Times of day: `morning`, `midday`, `golden`, `sunset`, `night`. A seed fixes the layout, so all five times show the same place.
+
+## Weather
+
+![Weather](docs/weather.png)
+
+`--weather clear | clouds | overcast | fog | rain | storm | snow | auto`
+
+* **clouds:** cloud shadows drift over the land and water.
+* **overcast:** flat grey light with soft shadows.
+* **fog:** banks of fog over the water and thinner fog on land.
+* **rain:** streaks, rings on the water, wet sand, closed umbrellas and an emptier beach.
+* **storm:** darker, bigger surf, whitecaps, and lightning in the animated preview.
+* **snow:** snow on the ground and trees, with falling flakes.
+
+Weather is drawn before the time-of-day light, so fog turns orange at sunset, and lighthouse beams and windows glow through it at night. `auto` picks weather that suits the coast: fog on the Skeleton Coast, snow at the Ice Coast, rain in Cornwall. It stays fixed for a seed, so a dynamic wallpaper keeps the same weather all day.
 
 ## Dynamic wallpaper
 

@@ -26,7 +26,7 @@ const DISPLAYS = {
 };
 
 function parseArgs(argv){
-  const a = { display: "mbp16", scale: 4, coast: "auto", time: "midday", seed: null, count: 1, out: "out", sheet: false, whales: true, heic: false };
+  const a = { display: "mbp16", scale: 4, coast: "auto", time: "midday", weather: "clear", seed: null, count: 1, out: "out", sheet: false, whales: true, heic: false };
   for (let i=2;i<argv.length;i++){
     const k = argv[i], v = argv[i+1];
     if (k === "--display") { a.display = v; i++; }
@@ -34,6 +34,7 @@ function parseArgs(argv){
     else if (k === "--scale") { a.scale = Math.max(1, parseInt(v,10)); i++; }
     else if (k === "--coast") { a.coast = v; i++; }
     else if (k === "--time") { a.time = v; i++; }
+    else if (k === "--weather") { a.weather = v; i++; }
     else if (k === "--seed") { a.seed = parseInt(v,10); i++; }
     else if (k === "--count") { a.count = parseInt(v,10); i++; }
     else if (k === "--out") { a.out = v; i++; }
@@ -54,6 +55,7 @@ function help(){
   --scale <n>      screen pixels per art pixel (default 4; 3 = finer, 6 = chunkier)
   --coast <id>     auto or one of: ${E.BIOME_KEYS.join(", ")}
   --time <id>      ${E.TOD_KEYS.join(", ")}, or all
+  --weather <id>   ${E.WEATHER_KEYS.join(", ")}, or auto (picks what suits the coast; default clear)
   --seed <n>       place seed (default random)
   --count <n>      render n places with consecutive random seeds
   --sheet          also write a contact sheet of everything rendered
@@ -64,6 +66,7 @@ function help(){
 }
 function list(){
   console.log("Displays:"); for (const [k,d] of Object.entries(DISPLAYS)) console.log(`  ${k.padEnd(7)} ${d.w}×${d.h}  ${d.name}`);
+  console.log("Weather:"); for (const k of E.WEATHER_KEYS) console.log(`  ${k.padEnd(9)} ${E.WEATHER[k].name}`);
   console.log("Coasts:"); for (const k of E.BIOME_KEYS) console.log(`  ${k.padEnd(11)} ${E.BIOMES[k].name} · ${E.BIOMES[k].place}`);
 }
 
@@ -93,8 +96,8 @@ function encodeScaledPNG(pixels, gw, gh, k, ow, oh, ox, oy){
 
 // ---------- render ----------
 const STILL_T = 7.3;
-function renderGrid(seed, gw, gh, coast, tod, whales){
-  const sc = E.makeScene(seed, gw, gh, { biome: coast, tod, whales });
+function renderGrid(seed, gw, gh, coast, tod, whales, weather){
+  const sc = E.makeScene(seed, gw, gh, { biome: coast, tod, whales, weather });
   const px = new Uint32Array(gw*gh);
   sc.draw(STILL_T, px, true);
   return { sc, px };
@@ -108,6 +111,7 @@ function main(){
   if (a.coast !== "auto" && !E.BIOMES[a.coast]) { console.error(`Unknown coast "${a.coast}". Use --list.`); process.exit(1); }
   const times = a.time === "all" ? E.TOD_KEYS : [a.time];
   for (const t of times) if (!E.TODS[t]) { console.error(`Unknown time "${t}".`); process.exit(1); }
+  if (a.weather !== "auto" && !E.WEATHER[a.weather]) { console.error(`Unknown weather "${a.weather}". Use --list.`); process.exit(1); }
   const k = a.scale, gw = Math.ceil(D.w/k), gh = Math.ceil(D.h/k);
   const ox = Math.floor((gw*k - D.w)/2), oy = Math.floor((gh*k - D.h)/2);
   fs.mkdirSync(a.out, { recursive: true });
@@ -118,14 +122,14 @@ function main(){
     const seed = seed0 + n*7919;
     for (let ti=0; ti<times.length; ti++){
       const tod = times[ti], t0 = Date.now();
-      const { sc, px } = renderGrid(seed, gw, gh, a.coast, tod, a.whales);
+      const { sc, px } = renderGrid(seed, gw, gh, a.coast, tod, a.whales, a.weather);
       const png = encodeScaledPNG(px, gw, gh, k, D.w, D.h, ox, oy);
       const prefix = times.length > 1 ? `${ti+1}-` : "";
-      const dir = times.length > 1 ? path.join(a.out, `${slug(sc.biomeName)}-${seed}-${D.w}x${D.h}`) : a.out;
+      const dir = times.length > 1 ? path.join(a.out, `${slug(sc.biomeName)}-${seed}${sc.weather !== "clear" ? "-" + sc.weather : ""}-${D.w}x${D.h}`) : a.out;
       fs.mkdirSync(dir, { recursive: true });
-      const file = path.join(dir, times.length > 1 ? `${prefix}${tod}.png` : `${slug(sc.biomeName)}-${seed}-${tod}-${D.w}x${D.h}.png`);
+      const file = path.join(dir, times.length > 1 ? `${prefix}${tod}.png` : `${slug(sc.biomeName)}-${seed}-${tod}${sc.weather !== "clear" ? "-" + sc.weather : ""}-${D.w}x${D.h}.png`);
       fs.writeFileSync(file, png);
-      console.log(`  ${file}  (${sc.biomeName}, ${sc.todName}, ${(png.length/1e6).toFixed(1)} MB, ${Date.now()-t0} ms)`);
+      console.log(`  ${file}  (${sc.biomeName}, ${sc.todName}, ${sc.weatherName}, ${(png.length/1e6).toFixed(1)} MB, ${Date.now()-t0} ms)`);
       if (a.sheet) sheet.push({ px, label: `${sc.biomeName} ${seed} ${tod}` });
       if (a.heic && ti === times.length-1){
         const r = require("child_process").spawnSync("python3", [path.join(__dirname, "make_dynamic.py"), dir], { encoding: "utf8" });

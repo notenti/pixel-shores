@@ -88,6 +88,7 @@ kbd { font-family: var(--mono); border: 1px solid var(--line); border-bottom-wid
     <div class="field"><label for="seed">Seed</label><input id="seed" type="text" inputmode="numeric" autocomplete="off"></div>
     <div class="field"><label for="biome">Coast</label><select id="biome"></select></div>
     <div class="field"><label for="tod">Time of day</label><select id="tod"></select></div>
+    <div class="field"><label for="weather">Weather</label><select id="weather"></select></div>
     <div class="field"><label for="format">Wallpaper</label>
       <select id="format">
         <option value="16x10">MacBook · 16:10</option>
@@ -124,7 +125,7 @@ kbd { font-family: var(--mono); border: 1px solid var(--line); border-bottom-wid
 
   <h2>Every coast for this seed</h2>
   <div class="grid" id="coasts"></div>
-  <p class="hint">Click or press <kbd>Space</kbd> on the scene for a new place. Whales spout and dive; at golden hour and sunset on Lava Point a cliff diver jumps; at night lighthouses sweep, villas glow and lagoon waves can light up blue.</p>
+  <p class="hint">Click or press <kbd>Space</kbd> on the scene for a new place. Whales spout and dive; at golden hour and sunset on Lava Point a cliff diver jumps; at night lighthouses sweep, villas glow and lagoon waves can light up blue. Weather drifts across the scene: cloud shadows, rolling fog, rain on the water, storms with whitecaps, and snow.</p>
 </div>
 
 <script src="engine.js"></script>
@@ -137,18 +138,20 @@ const FORMATS = {
 const STILL_T = 7.3;
 const $ = id => document.getElementById(id);
 const view = $("view"), ctx = view.getContext("2d");
-const seedIn = $("seed"), biomeIn = $("biome"), todIn = $("tod"), formatIn = $("format"), detailIn = $("detail");
+const seedIn = $("seed"), biomeIn = $("biome"), todIn = $("tod"), weatherIn = $("weather"), formatIn = $("format"), detailIn = $("detail");
 const whaleIn = $("whales"), animIn = $("anim"), guideIn = $("guide");
 biomeIn.innerHTML = `<option value="auto">From seed</option>` + PS.BIOME_KEYS.map(k => `<option value="${k}">${PS.BIOMES[k].name}</option>`).join("");
 todIn.innerHTML = PS.TOD_KEYS.map(k => `<option value="${k}">${PS.TODS[k].name}</option>`).join("");
 todIn.value = "midday";
+weatherIn.innerHTML = `<option value="auto">Suits the coast</option>` + PS.WEATHER_KEYS.map(k => `<option value="${k}">${PS.WEATHER[k].name}</option>`).join("");
+weatherIn.value = "clear";
 
 const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 if (reduce) animIn.checked = false;
 let scene, img, buf, t0 = performance.now(), thumbJob = 0, downloads = null;
 
 const grid = () => FORMATS[formatIn.value].grids[detailIn.value];
-const opts = (over={}) => Object.assign({ biome: biomeIn.value, tod: todIn.value, whales: whaleIn.checked }, over);
+const opts = (over={}) => Object.assign({ biome: biomeIn.value, tod: todIn.value, weather: weatherIn.value, whales: whaleIn.checked }, over);
 const seedVal = () => { let s = parseInt(seedIn.value, 10); if (!Number.isFinite(s) || s < 0) { s = Math.floor(Math.random()*1e6); seedIn.value = s; } return s; };
 
 function build(){
@@ -156,8 +159,8 @@ function build(){
   view.width = W; view.height = H;
   scene = PS.makeScene(seed, W, H, opts());
   img = ctx.createImageData(W,H); buf = new Uint32Array(img.data.buffer);
-  $("tag").textContent = `${scene.biomeName} · ${scene.place} · ${scene.todName}`;
-  try { history.replaceState(null, "", `#s${seed}-${biomeIn.value}-${todIn.value}`); } catch(e) {}
+  $("tag").textContent = `${scene.biomeName} · ${scene.place} · ${scene.todName}${scene.weather !== "clear" ? " · " + scene.weatherName : ""}`;
+  try { history.replaceState(null, "", `#s${seed}-${biomeIn.value}-${todIn.value}-${weatherIn.value}`); } catch(e) {}
   frame(); buildThumbs(seed);
 }
 function frame(){ const t = animIn.checked ? (performance.now()-t0)/1000 + 2 : STILL_T; scene.draw(t, buf, !animIn.checked); ctx.putImageData(img,0,0); }
@@ -230,7 +233,7 @@ $("save").onclick = async () => {
     await new Promise(r => setTimeout(r, 20));
     const seed = seedVal(), r = renderWallpaper(seed, opts(), formatIn.value, detailIn.value);
     const data = await toBytes(r.canvas);
-    const name = `pixel-shores-${slug(r.scene.biomeName)}-${seed}-${r.scene.tod}-${r.w}x${r.h}.png`;
+    const name = `pixel-shores-${slug(r.scene.biomeName)}-${seed}-${r.scene.tod}${r.scene.weather !== "clear" ? "-" + r.scene.weather : ""}-${r.w}x${r.h}.png`;
     await downloads.save({ filename: name, data: new Blob([data]) });
     status(`Saved ${name}`);
   } catch (e) { status(e && e.code === "declined" ? "Save cancelled." : e && e.code === "host_unavailable" ? "This app can't save files. Open the page in a browser to save it." : "Couldn't save the file. Try again in a moment."); }
@@ -266,19 +269,20 @@ if (window.claude && typeof window.claude.use === "function") {
 function roll(){ seedIn.value = Math.floor(Math.random()*1e6); build(); }
 $("roll").onclick = roll; view.onclick = roll;
 seedIn.addEventListener("change", build);
-[biomeIn, todIn, formatIn, detailIn, whaleIn].forEach(el => el.addEventListener("change", build));
+[biomeIn, todIn, weatherIn, formatIn, detailIn, whaleIn].forEach(el => el.addEventListener("change", build));
 animIn.addEventListener("change", frame);
 guideIn.addEventListener("change", () => { $("guides").hidden = !guideIn.checked; });
 document.addEventListener("keydown", e => { if (e.code === "Space" && !/INPUT|SELECT|BUTTON/.test(e.target.tagName)) { e.preventDefault(); roll(); } });
 $("copy").onclick = async () => {
   const btn = $("copy");
-  try { await navigator.clipboard.writeText(location.href.split("#")[0] + `#s${seedVal()}-${biomeIn.value}-${todIn.value}`); btn.textContent = "Link copied"; }
+  try { await navigator.clipboard.writeText(location.href.split("#")[0] + `#s${seedVal()}-${biomeIn.value}-${todIn.value}-${weatherIn.value}`); btn.textContent = "Link copied"; }
   catch(e){ seedIn.select(); btn.textContent = "Copy the seed"; }
   setTimeout(() => btn.textContent = "Copy link", 1600);
 };
-const m = /^#s(\d+)(?:-([a-z]+))?(?:-([a-z]+))?$/.exec(location.hash);
+const m = /^#s(\d+)(?:-([a-z]+))?(?:-([a-z]+))?(?:-([a-z]+))?$/.exec(location.hash);
 seedIn.value = m ? m[1] : Math.floor(Math.random()*1e6);
 if (m && m[2] && (m[2] === "auto" || PS.BIOMES[m[2]])) biomeIn.value = m[2];
 if (m && m[3] && PS.TODS[m[3]]) todIn.value = m[3];
+if (m && m[4] && (m[4] === "auto" || PS.WEATHER[m[4]])) weatherIn.value = m[4];
 build(); loop();
 </script>
