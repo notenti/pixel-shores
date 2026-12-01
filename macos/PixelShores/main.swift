@@ -68,6 +68,7 @@ struct Settings {
 
 // MARK: - Wallpaper window
 
+@MainActor
 final class WallpaperWindow: NSWindow {
     let webView: WKWebView
     let screenID: CGDirectDisplayID
@@ -93,6 +94,8 @@ final class WallpaperWindow: NSWindow {
         contentView = webView
     }
 
+    required init?(coder: NSCoder) { fatalError("not used") }
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
@@ -109,6 +112,7 @@ final class WallpaperWindow: NSWindow {
 
 // MARK: - App
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var windows: [WallpaperWindow] = []
     private var statusItem: NSStatusItem!
