@@ -114,7 +114,7 @@
     function pump(budgetMs) {
       const t0 = now();
       for (const [tod, g] of building) {
-        while (now() - t0 < budgetMs) { const r = g.next(); if (r.done) { cache.set(tod, r.value); building.delete(tod); break; } }
+        while (now() - t0 < budgetMs) { const r = g.next(); if (r.done) { cache.set(tod, r.value); building.delete(tod); if (!primary) primary = r.value; break; } }
         if (now() - t0 >= budgetMs) return;
       }
     }
@@ -149,11 +149,26 @@
     let plan = null, planDay = -1;
     const mix3 = (p, q, f) => [lerp(p[0], q[0], f), lerp(p[1], q[1], f), lerp(p[2], q[2], f)];
 
-    // date: a Date for the wall clock; tAnim: seconds of animation time; out: Uint32Array W*H
-    function frame(date, tAnim, out, hourOverride) {
+    // the weather plan and daylight for date's day, and the clock hour to show
+    function hourOf(date, hourOverride) {
       const dk = dayKey(date);
       if (dk !== planDay) { plan = planFor(E, biome, dk, opts.weather === "auto" ? null : opts.weather); planDay = dk; setDay(date); }
-      const h = hourOverride ?? (date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600);
+      return hourOverride ?? (date.getHours() + date.getMinutes() / 60 + date.getSeconds() / 3600);
+    }
+
+    // build the scenes frame() needs at this time, for at most budgetMs, without drawing anything.
+    // Returns true once frame() can draw without stopping to build. Lets a page build a new place
+    // a slice at a time while it keeps animating the old one.
+    function warm(date, budgetMs, hourOverride) {
+      const [a, b] = keyframes(hourOf(date, hourOverride));
+      want(a); want(b);
+      pump(budgetMs);
+      return cache.has(a) && cache.has(b);
+    }
+
+    // date: a Date for the wall clock; tAnim: seconds of animation time; out: Uint32Array W*H
+    function frame(date, tAnim, out, hourOverride) {
+      const h = hourOf(date, hourOverride);
       let [a, b, f] = keyframes(h);
       want(a); want(b);
       if (opts.sync) { scene(a); scene(b); }
@@ -192,7 +207,7 @@
       if (!opts.sync) pump(opts.budget ?? 6);
       return { hour: h, from: a, to: b, f, biome, biomeName: s.biomeName, place: s.place, weather: plan.name, next, sunrise, sunset, fireworks: fw, crowd: live.crowd, tide: live.tide };
     }
-    return { frame, prepare: tod => want(tod), biome, W, H };
+    return { frame, warm, prepare: tod => want(tod), biome, W, H };
   }
 
   const api = { createLive, PLANS, dayKey, sunTimes, LAT };

@@ -167,5 +167,6 @@ Or use `--size WxH` for any other screen.
 | `render.js`, `make_dynamic.py` | still and dynamic wallpapers at exact resolutions |
 | `timelapse.js` | a day of the live wallpaper as MP4 |
 | `index.html` | the browser playground |
+| `test-live.html` | a test bench for the live wallpaper: the Mac app's settings as buttons, with how long each change takes and any stutter |
 | `docs/` | the images and videos in this README |
 | `wallpapers/` | six sample dynamic wallpapers |
