@@ -15,6 +15,43 @@ node render.js --display mbp16 --weather auto --dynamic # weather that suits eac
 
 Needs Node 18+. The `.heic` step also needs Python 3 with `pip install pillow-heif`.
 
+## Live wallpaper
+
+`live.html` turns a coast into a wallpaper that follows your clock through the day:
+
+* **Light:** the five times of day blend smoothly. Sunrise and sunset follow each coast's real latitude and today's date, so Iceland in June barely gets dark and Cornwall in December gets dark early.
+* **People:** the beach fills up from mid-morning and empties after sunset. Surfers come out at dawn and late afternoon, and walkers come out early and around sunset. At night only the bonfires stay lit.
+* **Boats:** they keep a schedule. Fishing boats run at dawn and again in the afternoon, tour boats and seaplanes run during the day, kayaks go out in the morning, and trawlers work through the night. Boats only appear or leave while off screen.
+* **Sea and sky:** a 12.4-hour tide moves the swash up and down the beach, an afternoon sea breeze adds whitecaps, and lights come on at dusk.
+* **Daily weather:** each day picks one weather plan to suit the coast: morning fog that burns off by eleven, afternoon cloud, passing showers, an afternoon storm, overcast, or clear.
+* **Events:** fireworks over the water on Friday and Saturday nights at nine, and at midnight on New Year's Eve.
+* **A new place every day** by default, or pin one with `coast` and `seed`.
+
+Watch a whole day in a couple of minutes with `live.html?speed=720&hud=1`, or play a timelapse in `docs/timelapse/`.
+
+### Setting it as your desktop
+
+macOS has no built-in animated wallpapers for third-party content, so use [Plash](https://sindresorhus.com/plash), a free app that shows a web page as your desktop. Add `live.html` from this folder as a local website, or host the repo with GitHub Pages and add that URL. Plash pauses the page when your desktop is covered, and the page draws about 10 frames a second, which takes roughly 7–15% of one CPU core on a MacBook Pro.
+
+| option | default | meaning |
+|---|---|---|
+| `coast` | `auto` | a coast id, or `auto` to pick from the seed |
+| `seed` | `daily` | a number for a fixed place, or `daily` for a new place each day |
+| `scale` | `4` | screen pixels per art pixel |
+| `fps` | `10` | frames per second (pixel art looks right at 8–12) |
+| `weather` | `auto` | `clear`, `clouds`, `marine`, `overcast`, `showers`, `storm` |
+| `sunrise`, `sunset` | from latitude | override the daylight hours, e.g. `sunrise=6.5` |
+| `speed` | `1` | fast-forward the clock, e.g. `720` plays a day in 2 minutes |
+| `hour` | | freeze the clock at an hour, e.g. `hour=19.5` |
+| `hud` | `0` | `1` shows the place, time, weather, crowd and tide |
+| `whales`, `fireworks` | `1` | `0` turns them off |
+
+For example: `live.html?coast=cyclades&seed=4242&fps=12`
+
+```sh
+node timelapse.js --coast cornwall --seed 12 --weather marine --date 2026-12-04 --out day.mp4   # needs ffmpeg
+```
+
 ## How it stays sharp
 
 * Art is drawn on a grid of `screen ÷ scale` pixels (default `--scale 4`, so one art pixel is 2×2 points on a Retina display).
@@ -81,3 +118,5 @@ Weather is drawn before the time-of-day light, so fog turns orange at sunset, an
 * `render.js`: the command-line renderer and PNG encoder.
 * `make_dynamic.py`: builds the `.heic` from a five-frame folder.
 * `index.html`: an interactive browser preview with animation.
+* `live.html` + `live.js`: the live wallpaper and the controller that runs its day.
+* `timelapse.js`: renders a day of the live wallpaper to MP4.

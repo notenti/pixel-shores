@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixel Shores Live</title>
+<style>
+  /* A full-screen live wallpaper: one pixel-art canvas scaled by a whole number, nothing else. */
+  :root { --bg: #0b1214; --fg: #eaf2ef; --muted: #9fb5b0; color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+  canvas { position: absolute; image-rendering: pixelated; image-rendering: crisp-edges; }
+  #hud {
+    position: absolute; left: 16px; bottom: 16px; font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--fg);
+    background: rgba(11,18,20,.72); padding: 8px 10px; border-radius: 6px; white-space: pre; font-variant-numeric: tabular-nums;
+  }
+  #hud[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Live pixel-art coastline"></canvas>
+<div id="hud" hidden></div>
+<script src="engine.js"></script>
+<script src="live.js"></script>
+<script>
+"use strict";
+// URL options (all optional):
+//   coast=auto|<id>   seed=<n>|daily   scale=4   fps=10   speed=1   hour=18.5
+//   weather=auto|clear|clouds|marine|overcast|showers|storm   sunrise=6.5 sunset=19.5   hud=1   whales=0   fireworks=0
+const Q = new URLSearchParams(location.search);
+const num = (k, d) => { const v = parseFloat(Q.get(k)); return Number.isFinite(v) ? v : d; };
+const cfg = {
+  coast: Q.get("coast") || "auto",
+  seed: Q.get("seed") || "daily",
+  scale: Math.max(1, Math.round(num("scale", 4))),
+  fps: Math.min(30, Math.max(1, num("fps", 10))),
+  speed: Math.max(1, num("speed", 1)),
+  hour: Q.has("hour") ? num("hour", 12) : null,
+  weather: Q.get("weather") || "auto",
+  sunrise: Q.has("sunrise") ? num("sunrise", 6.5) : null,
+  sunset: Q.has("sunset") ? num("sunset", 19.5) : null,
+  hud: Q.get("hud") === "1",
+  whales: Q.get("whales") !== "0",
+  fireworks: Q.get("fireworks") !== "0",
+};
+const E = window.PixelShores, L = window.PixelShoresLive;
+const canvas = document.getElementById("c"), ctx = canvas.getContext("2d"), hud = document.getElementById("hud");
+hud.hidden = !(cfg.hud || cfg.speed > 1);
+
+const startReal = Date.now();
+// the clock the scene follows: real time, or fast-forwarded from now when speed > 1
+const clock = () => new Date(startReal + (Date.now() - startReal) * cfg.speed);
+let live = null, img = null, buf = null, W = 0, H = 0, builtFor = "";
+
+function setup(){
+  const dpr = window.devicePixelRatio || 1, sw = Math.round(innerWidth * dpr), sh = Math.round(innerHeight * dpr), k = cfg.scale;
+  W = Math.ceil(sw / k); H = Math.ceil(sh / k);
+  const now = clock(), day = L.dayKey(now);
+  const seed = cfg.seed === "daily" ? day : parseInt(cfg.seed, 10) || 1;
+  const key = [W, H, seed, cfg.coast].join(":");
+  if (key === builtFor) return;
+  builtFor = key;
+  canvas.width = W; canvas.height = H;
+  // whole-number scale, centred; any overflow is cropped by the window edge
+  const cssW = W * k / dpr, cssH = H * k / dpr;
+  Object.assign(canvas.style, { width: cssW + "px", height: cssH + "px", left: Math.floor((innerWidth - cssW) / 2) + "px", top: Math.floor((innerHeight - cssH) / 2) + "px" });
+  live = L.createLive(E, { seed, biome: cfg.coast, W, H, weather: cfg.weather, sunrise: cfg.sunrise, sunset: cfg.sunset, whales: cfg.whales, fireworks: cfg.fireworks });
+  img = ctx.createImageData(W, H); buf = new Uint32Array(img.data.buffer);
+}
+
+const pad = n => String(Math.floor(n)).padStart(2, "0");
+const fmt = h => `${pad(h)}:${pad((h % 1) * 60)}`;
+let last = 0, tAnim = 0, lastReal = performance.now(), dayShown = -1;
+function tick(now){
+  requestAnimationFrame(tick);
+  if (document.hidden || now - last < 1000 / cfg.fps) return;
+  const dt = Math.min(0.25, (now - lastReal) / 1000); lastReal = now; last = now;
+  tAnim += dt;
+  const date = clock();
+  if (cfg.seed === "daily" && L.dayKey(date) !== dayShown){ dayShown = L.dayKey(date); builtFor = ""; setup(); }
+  const info = live.frame(date, tAnim, buf, cfg.hour ?? undefined);
+  ctx.putImageData(img, 0, 0);
+  if (!hud.hidden) hud.textContent = `${info.biomeName} · ${info.place}\n${fmt(info.hour)}  ${info.from}${info.from !== info.to ? " → " + info.to : ""}  ·  ${info.weather}${info.fireworks ? "  ·  fireworks" : ""}\nsun ${fmt(info.sunrise)}–${fmt(info.sunset)}  ·  beach ${Math.round(info.crowd * 100)}%  ·  tide ${info.tide > 0.33 ? "high" : info.tide < -0.33 ? "low" : "mid"}${cfg.speed > 1 ? "  ·  ×" + cfg.speed : ""}`;
+  // build the next time of day's scene ahead of time while idle
+  if (info.next && window.requestIdleCallback) requestIdleCallback(() => live.prepare(info.next), { timeout: 4000 });
+}
+addEventListener("resize", () => { clearTimeout(setup.t); setup.t = setTimeout(setup, 300); });
+setup();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

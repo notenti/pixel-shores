@@ -16,6 +16,13 @@ function hash2(x,y,s){ let h = Math.imul(x|0,374761393) + Math.imul(y|0,66826526
 function vnoise(x,y,sd){ const xi=Math.floor(x), yi=Math.floor(y), fx=x-xi, fy=y-yi, sx=fx*fx*(3-2*fx), sy=fy*fy*(3-2*fy);
   const a=hash2(xi,yi,sd), b=hash2(xi+1,yi,sd), c=hash2(xi,yi+1,sd), d=hash2(xi+1,yi+1,sd);
   return a+(b-a)*sx+(c-a)*sy+(a-b-c+d)*sx*sy; }
+// mix a packed pixel toward an rgb colour without allocating
+function mixP(v, r, g, b, a){ const ia = 1 - a; return ((255<<24) | ((((v>>16)&255)*ia + b*a)<<16) | ((((v>>8)&255)*ia + g*a)<<8) | ((v&255)*ia + r*a)) >>> 0; }
+// value noise that repeats every P units in x, so cloud and fog fields can scroll forever without a seam
+function vnoiseP(x,y,sd,P){ const xi=Math.floor(x), yi=Math.floor(y), fx=x-xi, fy=y-yi, sx=fx*fx*(3-2*fx), sy=fy*fy*(3-2*fy);
+  const x0=((xi%P)+P)%P, x1=(x0+1)%P, a=hash2(x0,yi,sd), b=hash2(x1,yi,sd), c=hash2(x0,yi+1,sd), d=hash2(x1,yi+1,sd);
+  return a+(b-a)*sx+(c-a)*sy+(a-b-c+d)*sx*sy; }
+const fbmP = (x,y,sd,P) => vnoiseP(x,y,sd,P)*0.55 + vnoiseP(x*2,y*2,sd+1,P*2)*0.3 + vnoiseP(x*4,y*4,sd+2,P*4)*0.15;
 const fbm = (x,y,sd) => vnoise(x,y,sd)*0.55 + vnoise(x*2.03,y*2.03,sd+1)*0.3 + vnoise(x*4.1,y*4.1,sd+2)*0.15;
 const WHITE = [255,255,255], BLACK = [0,0,0];
 const ICEC = [[228,241,247],[252,254,255],[158,200,222]];
@@ -285,6 +292,7 @@ function makeScene(seed, W, H, opts){
   const wxKey = (!opts.weather || opts.weather === "auto") ? (opts.weather === "auto" ? weatherFor(seed, B) : "clear") : opts.weather;
   const WX = WEATHER[wxKey] || WEATHER.clear;
   const night = TOD.lights === 2, lightsOn = TOD.lights > 0;
+  const NIGHT0 = night, LIGHTS0 = lightsOn;
   const rng = mulberry32((seed*2654435761 ^ (BIOME_KEYS.indexOf(bk)+1)*40503)>>>0);
   const R = () => rng();
   const range = (a,b) => a + R()*(b-a);
@@ -554,8 +562,10 @@ function makeScene(seed, W, H, opts){
 
   // ---- people on towels ----
   const LYING = [".HHH.",".KKK.","KUUUK","KKKKK",".BBB.",".K.K.",".K.K.",".K.K.",".K.K."];
+  const towelsLive = [];
   function towel(x,y,fab){
     const r = roll();
+    if (opts.live){ towelsLive.push({ x, y, fab, r, vis: hash2(x, y, sd+123) }); return; }
     if (night || r[0] > (WX.people ?? 1)) return;
     for (let yy=0;yy<11;yy++) for (let xx=0;xx<5;xx++) bset(x+xx, y+yy, xx%2 ? fab[0] : fab[1]);
     if (r[0] < 0.8){ const sk = SKIN[Math.floor(r[1]*SKIN.length)], suit = CLOTH[Math.floor(r[2]*CLOTH.length)];
@@ -821,7 +831,7 @@ function makeScene(seed, W, H, opts){
   const firepits = [];
   for (let k=0, n=cnt(Pr.firepits); k<n; k++){ const spot = placeOnSand(9, 9, 14, 3); if (!spot) continue; const cx = spot[0]+4, cy = spot[1]+4; const r = roll();
     for (let y=-3;y<=3;y++) for (let x=-3;x<=3;x++){ const d = x*x+y*y; if (d >= 6 && d <= 10) bset(cx+x, cy+y, hash2(x,y,4) < 0.5 ? [120,116,110] : [150,146,140]); else if (d < 6) bset(cx+x, cy+y, [60,52,46]); }
-    if (lightsOn){ for (let j=0;j<4;j++){ const a = j*1.57 + r[0]; bset(cx + Math.cos(a)*5.5, cy + Math.sin(a)*5.5, SKIN[j%5]); } firepits.push([cx,cy]); } }
+    if (lightsOn){ for (let j=0;j<4;j++){ const a = j*1.57 + r[0]; bset(cx + Math.cos(a)*5.5, cy + Math.sin(a)*5.5, SKIN[j%5]); } } firepits.push([cx,cy]); }
   // starfish
   for (let k=0, n=cnt(Pr.starfish)*6; k<n; k++){ const x = Math.round(range(4,W-4)); const y = Math.round(shoreAt(x) + range(0.5, 3)); if (!inB(x,y) || T[y*W+x] !== 1) continue; const c = R() < 0.5 ? [214,96,52] : [150,70,140]; bset(x,y,c); bset(x-1,y,c); bset(x+1,y,c); bset(x,y-1,c); bset(x,y+1,c); }
   // flags
@@ -1063,28 +1073,68 @@ function makeScene(seed, W, H, opts){
   for (let i=0;i<gw*gh;i++){ cox[i]=R()*g; coy[i]=R()*g; cph[i]=R()*6.28; }
   const ptX = new Float32Array(gw*gh), ptY = new Float32Array(gw*gh);
   const breakN = new Float32Array(W*4); for (let i=0;i<breakN.length;i++) breakN[i] = vnoise(i*0.08, 1.3, sd+50);
+  const swashS = new Float32Array(W);
+  let overList = null, canopyList = null;
+  // caustic network: the shallow pixels, and a mask of which ones sit on a bright caustic line
+  const shallowOf = new Int32Array(waterIdx.length).fill(-1), shallowList = [];
+  for (let n=0;n<waterIdx.length;n++) if (waterDn[n] < 22){ shallowOf[n] = shallowList.length; shallowList.push(n); }
+  const CFRAMES = 48, CPER = Math.PI*2/0.8, cframes = new Array(CFRAMES), ctmp = new Uint8Array(shallowList.length);
+  function causticMaskAt(tt, dst){
+    for (let j=0;j<gh;j++) for (let i=0;i<gw;i++){ const k=j*gw+i, ph=cph[k]+tt*0.8; ptX[k]=(i-1)*g+cox[k]+Math.cos(ph)*g*0.3; ptY[k]=(j-1)*g+coy[k]+Math.sin(ph*2)*g*0.3; }
+    for (let s=0;s<shallowList.length;s++){
+      const idx = waterIdx[shallowList[s]], x = idx % W, y = (idx / W) | 0, ci = Math.floor(x/g)+1, cj = Math.floor(y/g)+1;
+      let d1=1e9, d2=1e9;
+      for (let dj=-1;dj<=1;dj++) for (let di=-1;di<=1;di++){ const k=(cj+dj)*gw+ci+di; const dx=ptX[k]-x, dy=ptY[k]-y, d=dx*dx+dy*dy; if (d<d1){d2=d1;d1=d;} else if (d<d2) d2=d; }
+      dst[s] = Math.sqrt(d2)-Math.sqrt(d1) < 1.05 ? 1 : 0;
+    }
+    return dst;
+  }
+  function causticMask(tt){
+    if (!opts.live) return causticMaskAt(tt, ctmp);
+    const k = Math.floor((((tt % CPER) + CPER) % CPER)/CPER*CFRAMES) % CFRAMES;
+    return cframes[k] || (cframes[k] = causticMaskAt(k/CFRAMES*CPER, new Uint8Array(shallowList.length)));
+  }
+  // scrolling cloud and fog fields, built once from tileable noise
+  let cloudTex = null, fogTex = null;
+  const TEXP = 16, TSTEP = 2;
+  function makeTex(scaleX, scaleY, seedOff){
+    const TW = Math.round(TEXP/scaleX), tw = Math.ceil(TW/TSTEP), pad = Math.ceil(40*FQ), th = Math.ceil((H + 2*pad)/TSTEP), sx = TEXP/TW, a = new Float32Array(tw*th);
+    for (let ty=0; ty<th; ty++) for (let tx=0; tx<tw; tx++) a[ty*tw+tx] = fbmP(tx*TSTEP*sx, (ty*TSTEP - pad)*scaleY, sd+seedOff, TEXP);
+    return { a, TW, tw, th, pad, at(u, y){ const uu = ((u % TW) + TW) % TW, tx = Math.min(tw-1, Math.floor(uu/TSTEP)), ty = clamp(Math.floor((y + pad)/TSTEP), 0, th-1); return a[ty*tw+tx]; } };
+  }
   const surfAmp = B.surf*(WX.surf || 1), waveP = (11 + surfAmp*3)*FQ, waveV = (4.5 + surfAmp*1.5)*FQ, surfZone = (18 + surfAmp*16)*FS;
 
   // ================= DRAW =================
-  function draw(t, out, still){
-    out.set(base);
+  // live: optional per-frame overrides from the live wallpaper (blended base, light grade, crowd, tide, weather, clock hour)
+  function draw(t, out, still, live){
+    for (let x=0;x<W;x++) swashS[x] = Math.sin(t*0.9 + x*0.035);
+    const night = live ? live.lights > 0.8 : NIGHT0, lightsOn = live ? live.lights > 0.35 : LIGHTS0;
+    const cloudAmt = live && live.clouds !== undefined ? live.clouds : ((WX.clouds && !WX.cloudsFlat) ? 1 : 0);
+    const fogAmt = live && live.fog !== undefined ? live.fog : (WX.fog || 0);
+    const rainAmt = live && live.rain !== undefined ? live.rain : (WX.rain || 0);
+    out.set(live && live.base || base);
+    if (live) for (const tw of towelsLive){
+      if (tw.vis > live.crowd) continue;
+      const { x, y, fab, r } = tw, set = (X,Y,c) => { X = Math.round(X); Y = Math.round(Y); if (X>=0 && Y>=0 && X<W && Y<H) out[Y*W+X] = pack(c); };
+      for (let yy=0;yy<11;yy++) for (let xx=0;xx<5;xx++) set(x+xx, y+yy, xx%2 ? fab[0] : fab[1]);
+      if (r[0] < 0.8 && tw.vis < live.crowd*0.85){ const sk = SKIN[Math.floor(r[1]*SKIN.length)], suit = CLOTH[Math.floor(r[2]*CLOTH.length)];
+        stamp(LYING, x, y+1, { H: HAIR[Math.floor(r[3]*HAIR.length)], K: sk, U: r[3] < 0.5 ? suit : sk, B: suit }, set); }
+    }
     const crest = [];
     const plot = (x,y,c,a=1) => { x=Math.round(x); y=Math.round(y); if (x<0||y<0||x>=W||y>=H) return; const i=y*W+x; out[i] = a>=1 ? pack(c) : pack(mix(unpack(out[i]), c, a)); };
     const plotW = (x,y,c,a=1) => { x=Math.round(x); y=Math.round(y); if (x<0||y<0||x>=W||y>=H) return; const i=y*W+x; if (T[i]!==0) return; out[i] = a>=1 ? pack(c) : pack(mix(unpack(out[i]), c, a)); };
     const span = W + 90, wrapX = x => ((x % span) + span) % span - 45;
 
     // --- water surface ---
-    for (let j=0;j<gh;j++) for (let i=0;i<gw;i++){ const k=j*gw+i, ph=cph[k]+t*0.8; ptX[k]=(i-1)*g+cox[k]+Math.cos(ph)*g*0.3; ptY[k]=(j-1)*g+coy[k]+Math.sin(ph*1.3)*g*0.3; }
+    const FR = col.foam[0], FG = col.foam[1], FB = col.foam[2], CR = col.caustic[0], CG = col.caustic[1], CB = col.caustic[2];
+    const cmask = causticMask(t);
+    const swT = live ? live.tide*1.6 : 0, wcOn = WX.whitecaps || (live && live.wind > 0.6), wcP = WX.whitecaps ? 0.012 : (live ? (live.wind - 0.6)*0.02 : 0), tf2 = Math.floor(t*2), tSin1 = t*2.1, tSin2 = t*2.6;
     for (let n=0;n<waterIdx.length;n++){
       const idx = waterIdx[n], dn = waterDn[n], x = idx % W, y = (idx / W) | 0;
-      if (isRiv[idx]){ if (hash2(x, y, Math.floor(t*2)) < 0.004) out[idx] = pack(mix(unpack(out[idx]), WHITE, 0.3)); continue; }
-      let c = null;
-      if (dn < 22){
-        const ci = Math.floor(x/g)+1, cj = Math.floor(y/g)+1;
-        let d1=1e9, d2=1e9;
-        for (let dj=-1;dj<=1;dj++) for (let di=-1;di<=1;di++){ const k=(cj+dj)*gw+ci+di; const dx=ptX[k]-x, dy=ptY[k]-y, d=dx*dx+dy*dy; if (d<d1){d2=d1;d1=d;} else if (d<d2) d2=d; }
-        if (Math.sqrt(d2)-Math.sqrt(d1) < 1.05) c = mix(unpack(out[idx]), col.caustic, 0.38*(1-dn/22));
-      }
+      let v = out[idx];
+      if (isRiv[idx]){ if (hash2(x, y, tf2) < 0.004) out[idx] = mixP(v, 255,255,255, 0.3); continue; }
+      let ch = false;
+      if (dn < 22 && cmask[shallowOf[n]]){ v = mixP(v, CR,CG,CB, 0.38*(1-dn/22)); ch = true; }
       const dvert = shore[x] - y, dw = dvert > 0 && !nearRock[idx] ? dvert : (dvert > 0 ? Math.max(dn, dvert) : 1e9);
       if (dw < surfZone){
         const pos = dw + t*waveV + breakN[x]*6;
@@ -1092,22 +1142,22 @@ function makeScene(seed, W, H, opts){
         const br = breakN[(x + set*37) % breakN.length];
         if (br > 0.45 - (surfZone-dw)/surfZone*0.3*Math.min(1.4,surfAmp)){
           const strength = (0.3 + (1 - dw/surfZone)*0.5) * Math.min(1.25, 0.6 + surfAmp*0.4);
-          if (ph < 1.0 + surfAmp*0.3){ c = mix(c || unpack(out[idx]), col.foam, Math.min(1, strength)); if (B.bio) crest.push(idx); }
-          else if (ph < 2.4 + surfAmp*1.2 && bay(x,y) < 0.35 + surfAmp*0.1) c = mix(c || unpack(out[idx]), col.foam, strength*0.5);
+          if (ph < 1.0 + surfAmp*0.3){ v = mixP(v, FR,FG,FB, Math.min(1, strength)); ch = true; if (B.bio) crest.push(idx); }
+          else if (ph < 2.4 + surfAmp*1.2 && bay(x,y) < 0.35 + surfAmp*0.1){ v = mixP(v, FR,FG,FB, strength*0.5); ch = true; }
         }
       }
-      const swash = 2.2 + 1.6*Math.sin(t*0.9 + x*0.035);
-      if (dn < swash) c = mix(c || unpack(out[idx]), col.foam, dn < swash - 1 ? (bay(x,y) < 0.5 ? 0.55 : 0.2) : 0.75);
-      if (nearRock[idx] && dn < 3 && Math.sin(t*2.1 + x*0.35 + y*0.25) > 0.1) c = mix(c || unpack(out[idx]), col.foam, 0.7);
-      if (WX.whitecaps && dn > surfZone && hash2(x>>1, y>>1, Math.floor(t*2) + sd) < 0.012) c = mix(c || unpack(out[idx]), col.foam, 0.8);
-      if (extraFoam[idx] && Math.sin(t*2.6 + x*0.4 + y*0.3) > 0) c = mix(c || unpack(out[idx]), col.foam, 0.75);
-      if (wshade[idx]) c = mix(c || unpack(out[idx]), SHADOW, amt*0.9);
-      if (c) out[idx] = pack(c);
+      const swash = 2.2 + 1.6*swashS[x] + swT;
+      if (dn < swash){ v = mixP(v, FR,FG,FB, dn < swash - 1 ? (bay(x,y) < 0.5 ? 0.55 : 0.2) : 0.75); ch = true; }
+      if (nearRock[idx] && dn < 3 && Math.sin(tSin1 + x*0.35 + y*0.25) > 0.1){ v = mixP(v, FR,FG,FB, 0.7); ch = true; }
+      if (wcOn && dn > surfZone && hash2(x>>1, y>>1, tf2 + sd) < wcP){ v = mixP(v, FR,FG,FB, 0.8); ch = true; }
+      if (extraFoam[idx] && Math.sin(tSin2 + x*0.4 + y*0.3) > 0){ v = mixP(v, FR,FG,FB, 0.75); ch = true; }
+      if (wshade[idx]){ v = mixP(v, SHADOW[0],SHADOW[1],SHADOW[2], amt*0.9); ch = true; }
+      if (ch) out[idx] = v;
     }
     for (let x=0;x<W;x++){
-      const run = 1.5 + 1.8*Math.sin(t*0.9 + x*0.035);
+      const run = 1.5 + 1.8*swashS[x] + (live ? live.tide*2.2 : 0);
       if (run <= 0) continue;
-      for (let y=Math.ceil(shore[x]); y < shore[x]+run; y++){ const i=y*W+x; if (T[i]!==1 || over[i]) continue; out[i] = pack(y >= shore[x]+run-1 ? col.foam : mix(unpack(out[i]), WC[0], 0.5)); }
+      for (let y=Math.ceil(shore[x]); y < shore[x]+run; y++){ const i=y*W+x; if (T[i]!==1 || over[i]) continue; out[i] = y >= shore[x]+run-1 ? pack(col.foam) : mixP(out[i], WC[0][0],WC[0][1],WC[0][2], 0.5); }
     }
 
     // --- underwater life ---
@@ -1207,7 +1257,8 @@ function makeScene(seed, W, H, opts){
     }
 
     // --- structures ---
-    for (let i=0;i<N;i++) if (over[i]) out[i] = over[i];
+    if (!overList){ overList = []; for (let i=0;i<N;i++) if (over[i]) overList.push(i); }
+    for (const i of overList) out[i] = over[i];
     if (oceanPool){
       for (const sw of poolSwimmers){ const run = oceanPool.w - 6, pp = (t*sw.speed + sw.ph) % (2*run), xx = oceanPool.x + 3 + (pp < run ? pp : 2*run - pp), yy = oceanPool.y + 1 + sw.lane*3 + 1;
         plot(xx, yy, sw.cap); plot(xx + (pp < run ? -1 : 1), yy, SKIN[1]); if (Math.floor(t*4) % 2) plot(xx + (pp < run ? -2 : 2), yy, WHITE, 0.8); }
@@ -1235,7 +1286,7 @@ function makeScene(seed, W, H, opts){
     }
 
     // --- swimmers, snorkelers, surfers ---
-    const crowdV = (night ? 0.12 : 1) * (WX.people ?? 1), visible = v => v < crowdV;
+    const crowdV = live ? live.crowd : (night ? 0.12 : 1) * (WX.people ?? 1), visible = v => v < crowdV;
     for (const sn of snorkelers){ if (!visible(sn.vis)) continue;
       const x = sn.x + Math.sin(t*0.15 + sn.ph)*4 + t*sn.drift*0.05, y = sn.y + Math.cos(t*0.12 + sn.ph)*2, kick = Math.sin(t*6 + sn.ph) > 0 ? 1 : 0;
       plotW(x, y+1, sn.suit, 0.75); plotW(x, y+2, sn.suit, 0.75); plotW(x-1, y+1, sn.skin, 0.6); plotW(x+1, y+1, sn.skin, 0.6);
@@ -1249,7 +1300,7 @@ function makeScene(seed, W, H, opts){
       const fr = Math.floor(t*2 + sw.ph) % 2;
       if (!sw.board){ plotW(x + (fr ? -1 : 1), y-1, sw.skin); plotW(x + (fr ? -2 : 2), y-1, col.foam, 0.8); }
     }
-    for (const sf of surfers){ if (!visible(sf.vis)) continue;
+    for (const sf of surfers){ if (live ? sf.vis > live.surfers : !visible(sf.vis)) continue;
       if (sf.ride){
         const cyc = still ? 3 : (t + sf.ph) % 9;
         const x = wrapX(sf.x0 + sf.speed*(still ? 0 : (t + sf.ph)));
@@ -1288,6 +1339,12 @@ function makeScene(seed, W, H, opts){
     const navLights = [];
     for (const b of boats){
       if (b.skip) continue;
+      if (live && !b.anchored){
+        // boats keep a daily schedule; they only appear or leave while off screen
+        const bx = wrapX(b.x0 + b.vx*t), offscreen = bx < -30 || bx > W + 30, want = boatActive(b.type, live.hour);
+        if (b._on === undefined || offscreen) b._on = want;
+        if (!b._on) continue;
+      }
       let x, y, ang = b.ang, moving = false;
       if (b.anchored){ x = b.x; y = b.y + (b.beached ? 0 : Math.sin(t*1.2 + b.ph)*0.3); if (!b.beached) ang = b.ang + Math.sin(t*0.3 + b.ph)*0.05; }
       else { x = wrapX(b.x0 + b.vx*t); y = shoreAt(x) - b.d; moving = true; }
@@ -1364,7 +1421,7 @@ function makeScene(seed, W, H, opts){
     }
 
     // --- land life ---
-    for (const wk of walkers){ if (!visible(wk.vis*0.5)) continue;
+    for (const wk of walkers){ if (live ? wk.vis > live.walkers : !visible(wk.vis*0.5)) continue;
       const x = wrapX(wk.x0 + wk.vx*t), xi = Math.round(x);
       if (xi<0||xi>=W) continue;
       const y = wk.path ? wk.y : shore[xi] + wk.off, yi = Math.round(y);
@@ -1385,17 +1442,26 @@ function makeScene(seed, W, H, opts){
     for (const [fx,fy] of flags){ const fl = Math.floor(t*6) % 2; plot(fx+1, fy-1+fl*0, [214,58,48]); plot(fx+2, fy-1, [214,58,48]); plot(fx+1, fy, [242,200,64]); plot(fx+2+fl, fy, [242,200,64]); }
 
     // --- canopy ---
-    for (let i=0;i<N;i++) if (canopy[i]) out[i] = canopy[i];
+    if (!canopyList){ canopyList = []; for (let i=0;i<N;i++) if (canopy[i]) canopyList.push(i); }
+    for (const i of canopyList) out[i] = canopy[i];
     for (const pl of palms){
-      const sway = Math.sin(t*1.1 + pl.ph)*0.045;
-      palmPixels(pl, sway, (x,y,r,q,dead,rr) => {
-        let c;
-        if (dead) c = r > 0.7 ? [168,132,72] : [140,108,60];
-        else if (Math.abs(q) < 0.55) c = [170,190,90];
-        else if (r > 0.86) c = [148,176,70];
-        else c = (Math.floor(rr*1.6) + (q > 0 ? 0 : 1)) % 2 ? [46,112,52] : [62,140,62];
-        plot(x, y, c);
-      });
+      const st = Math.round(Math.sin(t*1.1 + pl.ph)*3) + 3;
+      if (!pl.cache) pl.cache = [];
+      let spr = pl.cache[st];
+      if (!spr){
+        const ids = [], cols = [];
+        palmPixels(pl, (st-3)/3*0.045, (x,y,r,q,dead,rr) => {
+          if (x<0||y<0||x>=W||y>=H) return;
+          let c;
+          if (dead) c = r > 0.7 ? [168,132,72] : [140,108,60];
+          else if (Math.abs(q) < 0.55) c = [170,190,90];
+          else if (r > 0.86) c = [148,176,70];
+          else c = (Math.floor(rr*1.6) + (q > 0 ? 0 : 1)) % 2 ? [46,112,52] : [62,140,62];
+          ids.push(y*W+x); cols.push(pack(c));
+        });
+        spr = pl.cache[st] = [Int32Array.from(ids), Uint32Array.from(cols)];
+      }
+      const [ids, cols] = spr; for (let k=0;k<ids.length;k++) out[ids[k]] = cols[k];
       plot(pl.x, pl.y, [120,86,46]); plot(pl.x+1, pl.y, [96,70,40]);
     }
 
@@ -1419,37 +1485,39 @@ function makeScene(seed, W, H, opts){
     }
 
     // --- weather (drawn before the light grade, so fog and cloud take on the time of day) ---
-    if ((WX.clouds && !WX.cloudsFlat) || WX.fog){
+    if (cloudAmt > 0.01 || fogAmt > 0.01){
       const step = 2, cw = Math.ceil(W/step), ch = Math.ceil(H/step), wind = 5*FQ, cs = 0.010/FQ;
       for (let by=0; by<ch; by++) for (let bx=0; bx<cw; bx++){
         const X = bx*step, Y = by*step;
         let shade = 0, cloud = 0, fog = 0;
-        if (WX.clouds && !WX.cloudsFlat){
-          const n = fbm((X - t*wind)*cs, Y*cs*1.5, sd+90), ns = fbm((X - SV[0]*9*FQ - t*wind)*cs, (Y - SV[1]*9*FQ)*cs*1.5, sd+90);
-          shade = ns > 0.57 ? Math.min(1, (ns-0.57)*8) : 0;
-          cloud = n > 0.63 ? Math.min(0.9, (n-0.63)*5) : 0;
+        if (cloudAmt > 0.01){ const ct = (1 - cloudAmt)*0.22;
+          if (!cloudTex) cloudTex = makeTex(cs, cs*1.5, 90);
+          const n = cloudTex.at(X - t*wind, Y), ns = cloudTex.at(X - SV[0]*9*FQ - t*wind, Y - SV[1]*9*FQ);
+          shade = ns > 0.57 + ct ? Math.min(1, (ns-0.57-ct)*8) : 0;
+          cloud = n > 0.63 + ct ? Math.min(0.9, (n-0.63-ct)*5) : 0;
         }
-        if (WX.fog){ const n = fbm((X - t*wind*0.4)*cs*1.3, Y*cs*2.2, sd+92); fog = clamp(WX.fog*0.55 + (n - 0.45)*1.4, 0, 0.92); }
+        if (fogAmt > 0.01){ if (!fogTex) fogTex = makeTex(cs*1.3, cs*2.2, 92); const n = fogTex.at(X - t*wind*0.4, Y); fog = clamp(fogAmt*0.55 + (n - 0.45)*1.4*Math.min(1, fogAmt*1.8), 0, 0.92); }
+        if (shade <= 0 && cloud <= 0 && fog <= 0) continue;
+        const sa = amt*0.85 + 0.1;
         for (let yy=0; yy<step; yy++) for (let xx=0; xx<step; xx++){
           const x = X+xx, y = Y+yy; if (x >= W || y >= H) continue;
-          const i = y*W+x; let c = null;
-          if (shade > 0 && shade*0.9 > bay(x,y)) c = mix(unpack(out[i]), SHADOW, amt*0.85 + 0.1);
-          if (fog > 0){ const f = Math.floor(fog*(T[i] !== 0 ? 0.75 : 1)*6 + bay(x,y))/6; if (f > 0) c = mix(c || unpack(out[i]), FOGC, f); }
-          if (cloud > 0 && cloud > bay(x,y)*0.9) c = mix(c || unpack(out[i]), [250,250,252], 0.85);
-          else if (cloud > 0 && cloud*1.6 > bay(x,y)) c = mix(c || unpack(out[i]), [250,250,252], 0.4);
-          if (c) out[i] = pack(c);
+          const i = y*W+x, bz = BAYER[(y&3)*4+(x&3)]; let v = out[i], ch = false;
+          if (shade > 0 && shade*0.9 > bz){ v = mixP(v, SHADOW[0],SHADOW[1],SHADOW[2], sa); ch = true; }
+          if (fog > 0){ const f = Math.floor(fog*(T[i] !== 0 ? 0.75 : 1)*6 + bz)/6; if (f > 0){ v = mixP(v, FOGC[0],FOGC[1],FOGC[2], f); ch = true; } }
+          if (cloud > 0){ if (cloud > bz*0.9){ v = mixP(v, 250,250,252, 0.85); ch = true; } else if (cloud*1.6 > bz){ v = mixP(v, 250,250,252, 0.4); ch = true; } }
+          if (ch) out[i] = v;
         }
       }
     }
     const fr = still ? 3 : t;
-    if (WX.rain){
-      const nR = Math.round(W*H/260*WX.rain), len = WX.rain > 1.5 ? 4 : 3;
+    if (rainAmt > 0.01){
+      const nR = Math.round(W*H/260*rainAmt), len = rainAmt > 1.5 ? 4 : 3;
       for (let k=0;k<nR;k++){
         const sp = 90 + hash2(k,3,sd)*60, x = ((hash2(k,1,sd)*W - fr*sp*0.25) % W + W) % W, y = ((hash2(k,2,sd)*H + fr*sp) % H + H) % H;
         for (let j=0;j<len;j++) plot(x - j*0.35, y - j, [210,220,228], 0.45);
       }
       const slot = Math.floor(fr*3), ph = (fr*3) % 1, rr = 1 + Math.floor(ph*2);
-      for (let k=0;k<Math.round(W*H/500*WX.rain);k++){
+      for (let k=0;k<Math.round(W*H/500*rainAmt);k++){
         const x = Math.floor(hash2(k,slot,sd+5)*W), y = Math.floor(hash2(slot,k,sd+6)*H), i = y*W+x;
         if (T[i] === 0){ for (const [dx,dy] of [[rr,0],[-rr,0],[0,rr],[0,-rr]]) plotW(x+dx, y+dy, [200,215,225], 0.5*(1-ph)); }
         else plot(x, y, [190,200,208], 0.35);
@@ -1464,7 +1532,7 @@ function makeScene(seed, W, H, opts){
     }
 
     // --- lighting grade ---
-    const M = TOD.mul, Ad = TOD.add, gr = WX.grey || 0, dk = WX.dark || 1;
+    const G = (live && live.grade) || TOD, M = G.mul, Ad = G.add, gr = live && live.grey !== undefined ? live.grey : (WX.grey || 0), dk = live && live.dark !== undefined ? live.dark : (WX.dark || 1);
     if (gr || dk !== 1 || M[0] !== 1 || M[1] !== 1 || M[2] !== 1 || Ad[0] || Ad[1] || Ad[2]){
       for (let i=0;i<N;i++){ const v = out[i]; let r = v&255, gg = v>>8&255, bb = v>>16&255;
         if (gr){ const l = 0.3*r + 0.59*gg + 0.11*bb; r += (l-r)*gr; gg += (l-gg)*gr; bb += (l-bb)*gr; }
@@ -1478,8 +1546,8 @@ function makeScene(seed, W, H, opts){
 
     // --- emissive light ---
     const tg = Math.floor(t*6);
-    for (let k=0;k<Math.round(TOD.glint*(WX.glint ?? 1)*W*H/57600);k++){ const n = Math.floor(hash2(k,tg,sd)*waterIdx.length); if (waterDn[n] < 14 || wshade[waterIdx[n]]) continue; out[waterIdx[n]] = pack(TOD.glintC); }
-    const glow = (x, y, c, r, a) => { if (WX.fog || WX.rain) r = Math.round(r*1.8); for (let dy=-r; dy<=r; dy++) for (let dx=-r; dx<=r; dx++){ const d = dx*dx+dy*dy; if (d > r*r) continue; if (bay(x+dx, y+dy) < a*(1 - d/(r*r+1))) plot(x+dx, y+dy, c, 0.35); } };
+    for (let k=0;k<Math.round((live ? live.glint : TOD.glint*(WX.glint ?? 1))*W*H/57600);k++){ const n = Math.floor(hash2(k,tg,sd)*waterIdx.length); if (waterDn[n] < 14 || wshade[waterIdx[n]]) continue; out[waterIdx[n]] = pack(live ? live.glintC : TOD.glintC); }
+    const glow = (x, y, c, r, a) => { if (fogAmt > 0.2 || rainAmt > 0.2) r = Math.round(r*1.8); for (let dy=-r; dy<=r; dy++) for (let dx=-r; dx<=r; dx++){ const d = dx*dx+dy*dy; if (d > r*r) continue; if (bay(x+dx, y+dy) < a*(1 - d/(r*r+1))) plot(x+dx, y+dy, c, 0.35); } };
     const flame = (x, y, big=1) => { const f = hash2(x, y, Math.floor(t*10)); glow(x, y-1, [255,170,80], 2+big, 0.9); plot(x, y-1, f < 0.5 ? [255,210,90] : [255,140,50]); plot(x, y-2, f < 0.3 ? [255,240,170] : [255,170,70], f < 0.7 ? 1 : 0.5); if (big > 1){ plot(x-1, y-1, [255,150,60]); plot(x+1, y-1, [255,180,70]); } };
     if (lightsOn){
       for (const [x,y] of torches) flame(x, y);
@@ -1494,7 +1562,7 @@ function makeScene(seed, W, H, opts){
       if (lighthouse){ const ang = t*0.8, { x, y } = lighthouse;
         const BL = 70*FS; for (let r=3; r<BL; r++) for (let w=-r*0.12; w<=r*0.12; w+=0.7){ const px = x + Math.cos(ang)*r - Math.sin(ang)*w, py = y + Math.sin(ang)*r + Math.cos(ang)*w; if (bay(Math.round(px),Math.round(py)) < 0.55*(1 - r/BL)) plot(px, py, [255,240,190], 0.45); }
         plot(x, y, [255,250,210]); glow(x, y, [255,240,190], 4, 1); }
-      if (diver && TOD.lights){ const cyc = t % 12;
+      if (diver && lightsOn){ const cyc = t % 12;
         if (cyc < 7){ plot(diver.x, diver.y, [120,70,45]); plot(diver.x, diver.y-1, [30,24,20]); }
         else if (cyc < 8) plot(diver.x, diver.y - (cyc-7)*10, [120,70,45]);
         else if (cyc < 10.5){ const f = (cyc-8)/2.5, rr = 1 + f*6; for (let a=0;a<6.28;a+=0.5/rr) plotW(diver.x + Math.cos(a)*rr, diver.y - 10 + Math.sin(a)*rr*0.8, [230,220,210], 1-f*0.7); } }
@@ -1502,8 +1570,20 @@ function makeScene(seed, W, H, opts){
     }
   }
 
-  return { W, H, draw, biome: bk, biomeName: B.name, place: B.place, tod: opts.tod || "midday", todName: TOD.name, weather: wxKey, weatherName: WX.name,
+  return { W, H, draw, base, shore, biome: bk, biomeName: B.name, place: B.place, tod: opts.tod || "midday", todName: TOD.name, weather: wxKey, weatherName: WX.name,
     stats: { whales: whales.filter(w => !w.calf && (whales.indexOf(w) === 0 || w.kind !== "orca" || w.K !== whales[whales.indexOf(w)-1]?.K)).length, kinds: [...new Set(whales.map(w => w.kind))] } };
+}
+// daily boat schedules for the live wallpaper (hours, local time)
+function boatActive(type, h){
+  const inR = (a,b) => h >= a && h < b;
+  switch (type){
+    case "trawler": return true;
+    case "panga": case "longtail": case "caique": case "dhoni": return inR(5, 9.5) || inR(15, 19.5);
+    case "catamaran": case "ship": case "canoe": case "zodiac": case "seaplane": return inR(8.5, 18.5);
+    case "kayak": case "sup": return inR(6.5, 18);
+    case "jetski": case "rib": return inR(10, 17.5);
+    default: return inR(8, 19.5);
+  }
 }
 const BIRDC = { pelican:[[120,100,80],[60,50,40]], puffin:[[30,30,34],[240,120,40]], macaw:[[222,46,40],[40,92,210]], cormorant:[[38,38,42],[20,20,24]] };
 const BOATLEN = { sailboat:18, yacht:30, catamaran:32, canoe:28, longtail:24, panga:16, caique:14, dhoni:26, rowboat:9, kayak:9, sup:12, jetski:6, rib:8, trawler:22, seaplane:20, seaplaneDock:20, ship:60, zodiac:8 };
