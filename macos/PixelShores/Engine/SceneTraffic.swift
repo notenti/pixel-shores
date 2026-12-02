@@ -316,6 +316,33 @@ final class Traffic {
         for i in agents.indices where !agents[i].active { agents[i].p = Num.modP(agents[i].p + agents[i].v * dt, loops[agents[i].loop].Lc) }
     }
 
+    // MARK: - for the happenings (SceneEvents): a car pulling over to park at the kerb, and back out into the traffic
+
+    /// Take agent i off the road (it goes on round its loop unseen, and comes back when it's wanted again).
+    func takeOff(_ i: Int) { if agents[i].active { vanish(i) } }
+    /// Put agent i back on its loop at p; whoever puts it there has seen that there's room (see `clear`).
+    func putOn(_ i: Int, at p: Double) {
+        agents[i].p = Num.modP(p, loops[agents[i].loop].Lc)
+        agents[i].held = []; agents[i].active = true; agents[i].waitSince = -1; agents[i].movedAt = lastT
+    }
+    /// Is there nobody on loop li from `behind` before p to `ahead` after it (but agent `except`)?
+    func clear(_ li: Int, _ p: Double, behind: Double, ahead: Double, except: Int = -1) -> Bool {
+        let Lc = loops[li].Lc
+        for (i, a) in agents.enumerated() where a.active && a.loop == li && i != except {
+            let d = Num.modP(a.p - p, Lc)
+            if d <= ahead || Lc - d <= behind { return false }
+        }
+        return true
+    }
+    /// points along loop li from a to b, every `step`
+    func points(_ li: Int, from a: Double, to b: Double, step: Double) -> [P2] {
+        var out: [P2] = [], k = 1, p = a
+        while p <= b { let q = pose(li, p, &k); out.append(P2(q.x, q.y)); p += step }
+        return out
+    }
+    /// Is the stretch [a, b] of loop li clear of every zone?
+    func zoneFree(_ li: Int, _ a: Double, _ b: Double) -> Bool { !loops[li].zones.contains { meets(li, $0.a, $0.b, a, b) } }
+
     private func offscreen(_ i: Int) -> Bool {
         let q = pose(of: i), r = loops[agents[i].loop].hl + 2
         return q.x < -r || q.y < -r || q.x > Double(W) + r || q.y > Double(H) + r

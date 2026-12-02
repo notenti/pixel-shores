@@ -87,6 +87,8 @@ final class Scene {
     var towelsLive: [Towel] = []
     var monks: [P2] = [], baskers: [Basker] = []
     var oceanPool: Rect? = nil
+    /// the lifeguard tower's top-left corner (6×6), if there is one
+    var lifeguard: P2? = nil
     var lighthouse: P2? = nil
     var flags: [P2] = [], firepits: [P2] = [], torches: [P2] = []
     var camps: [Camp] = [], trucks: [Truck] = [], chickens: [Chicken] = [], chutes: [Chute] = []
@@ -105,6 +107,8 @@ final class Scene {
     /// everything, and the cars and strollers taking turns (SceneTraffic)
     var courses: [Course] = [], rideOK: [Bool] = []
     var traffic: Traffic? = nil
+    /// things that happen now and then (SceneEvents), for the live wallpaper; made on the first frame drawn
+    var happenings: Happenings? = nil
     /// for tests: set it, and each frame notes any two solid things drawn over each other
     var overlaps: Overlaps? = nil
 

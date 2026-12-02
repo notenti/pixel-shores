@@ -558,6 +558,7 @@ extension Scene {
         if R() < S["lifeguard"].or(0) {
             if let spot = placeOnSand(6, 6, 6, 4) {
                 let x = spot.x, y = spot.y
+                lifeguard = P2(x, y)
                 shadowRect(x, y, 6, 6, 1.6)
                 for yy in 0..<6 { for xx in 0..<6 { bset(x + Double(xx), y + Double(yy), yy < 3 ? RGB(214, 58, 48) : RGB(242, 200, 64)) } }
                 bset(x + 2, y + 4, SKIN[2]); bset(x + 3, y + 4, RGB(214, 58, 48))

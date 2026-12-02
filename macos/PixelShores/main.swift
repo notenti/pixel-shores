@@ -69,10 +69,12 @@ struct Settings {
     static var battery: String { get { d.string(forKey: "battery") ?? "full" } set { d.set(newValue, forKey: "battery") } }
     static var hud: Bool { get { d.bool(forKey: "hud") } set { d.set(newValue, forKey: "hud") } }
     static var fastForward: Bool { get { d.bool(forKey: "fastForward") } set { d.set(newValue, forKey: "fastForward") } }
+    /// a day's highlights: the clock races between happenings and slows to real time for each one
+    static var reel: Bool { get { d.bool(forKey: "reel") } set { d.set(newValue, forKey: "reel") } }
 
     /// What the engine needs to know (see Engine.set). The size comes from each display.
     static var engineSettings: [String: Any] {
-        ["coast": coast, "seed": seed, "weather": weather, "speed": fastForward ? 720 : 1]
+        ["coast": coast, "seed": seed, "weather": weather, "speed": fastForward && !reel ? 720 : 1, "reel": reel]
     }
 }
 
@@ -506,6 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(item("Show time and weather", #selector(toggleHUD(_:)), nil, Settings.hud))
         menu.addItem(item("Play a day in 2 minutes", #selector(toggleFastForward(_:)), nil, Settings.fastForward))
+        menu.addItem(item("Play a day's highlights", #selector(toggleReel(_:)), nil, Settings.reel))
         menu.addItem(item(userPaused ? "Resume" : "Pause", #selector(togglePause(_:)), nil, false))
         menu.addItem(.separator())
         menu.addItem(item("Open at Login", #selector(toggleLogin(_:)), nil, SMAppService.mainApp.status == .enabled))
@@ -548,7 +551,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func pickFPS(_ s: NSMenuItem) { Settings.fps = s.representedObject as? Int ?? 10; applySettings() }
     @objc private func pickBattery(_ s: NSMenuItem) { Settings.battery = s.representedObject as? String ?? "full"; updatePause() }
     @objc private func toggleHUD(_ s: NSMenuItem) { Settings.hud.toggle(); applySettings() }
-    @objc private func toggleFastForward(_ s: NSMenuItem) { Settings.fastForward.toggle(); applySettings() }
+    @objc private func toggleFastForward(_ s: NSMenuItem) { Settings.fastForward.toggle(); if Settings.fastForward { Settings.reel = false }; applySettings() }
+    @objc private func toggleReel(_ s: NSMenuItem) { Settings.reel.toggle(); if Settings.reel { Settings.fastForward = false }; applySettings() }
     @objc private func togglePause(_ s: NSMenuItem) { userPaused.toggle(); updatePause() }
     @objc private func showAbout(_ s: NSMenuItem) {
         // a menu bar app isn't active, so bring it forward or the panel opens behind other windows
