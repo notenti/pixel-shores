@@ -31,6 +31,8 @@ final class Traffic {
         /// when it last moved at all (for tests: nobody should stand still for long)
         var movedAt = 0.0
         var held: [Int] = []
+        /// the segment of its path it was last found on, where the search for it starts next time
+        var seg = 1
     }
     static let GAP = 1.0, KEEP_RIGHT = 2.5
 
@@ -39,6 +41,8 @@ final class Traffic {
     var agents: [Agent] = []
     private var holder: [Int] = [], reserved: [Int] = []
     private var lastT = -1.0
+    /// those out on each loop, in order along it, and where each is in its loop's list
+    private var onLoop: [[Int]] = [], slot: [Int] = []
 
     init(W: Int, H: Int) { self.W = W; self.H = H }
 
@@ -51,6 +55,8 @@ final class Traffic {
         var k = 1
         return pose(li, p0, &k)
     }
+    /// where agent i is, and which way it faces
+    func pose(of i: Int) -> (x: Double, y: Double, ux: Double, uy: Double) { pose(agents[i].loop, agents[i].p, &agents[i].seg) }
     /// the same, starting the search for its segment from k (and leaving k there, for the next one nearby)
     private func pose(_ li: Int, _ p0: Double, _ k: inout Int) -> (x: Double, y: Double, ux: Double, uy: Double) {
         let l = loops[li]
@@ -189,16 +195,23 @@ final class Traffic {
     /// how far ahead along its loop q is from p
     @inline(__always) private func ahead(_ li: Int, _ p: Double, _ q: Double) -> Double { Num.modP(q - p, loops[li].Lc) }
 
+    /// put everyone out in order along their loops (nobody overtakes on a loop, so the order holds while they move)
+    private func sortLoops() {
+        onLoop = Array(repeating: [], count: loops.count)
+        if slot.count != agents.count { slot = [Int](repeating: -1, count: agents.count) }
+        for i in agents.indices where agents[i].active { onLoop[agents[i].loop].append(i) }
+        for li in onLoop.indices {
+            onLoop[li].sort { agents[$0].p != agents[$1].p ? agents[$0].p < agents[$1].p : $0 < $1 }
+            for (k, i) in onLoop[li].enumerated() { slot[i] = k }
+        }
+    }
     /// the nearest active agent ahead of agent i on its loop, and how far
     private func leader(_ i: Int) -> (Int, Double)? {
-        let a = agents[i]
-        var best: (Int, Double)? = nil
-        for j in agents.indices where j != i && agents[j].active && agents[j].loop == a.loop {
-            var d = ahead(a.loop, a.p, agents[j].p)
-            if d == 0 && j < i { d = loops[a.loop].Lc }   // level with each other: the lower index is behind
-            if best == nil || d < best!.1 { best = (j, d) }
-        }
-        return best
+        let list = onLoop[agents[i].loop]
+        if list.count < 2 { return nil }
+        let j = list[(slot[i] + 1) % list.count], d = ahead(agents[i].loop, agents[i].p, agents[j].p)
+        // level with each other: the lower index is behind
+        return (j, d == 0 && j < i ? loops[agents[i].loop].Lc : d)
     }
     /// does the stretch [lo, hi] of a loop (lo <= hi, measured from p0) meet a zone's stretch?
     /// does [lo, hi] meet [za, zb] on loop li? Touching counts, unless strict (then they must overlap)
@@ -214,16 +227,25 @@ final class Traffic {
     private func appear(_ i: Int) -> Bool {
         let a = agents[i], l = loops[a.loop], (lo, hi) = body(i)
         for z in l.zones where meets(a.loop, z, lo, hi) { return false }
-        for j in agents.indices where j != i && agents[j].active && agents[j].loop == a.loop {
+        // only the neighbours either side along the loop can be too close
+        var list = onLoop[a.loop], k = 0
+        while k < list.count && agents[list[k]].p < a.p { k += 1 }
+        for j in list.isEmpty ? [] : [list[k % list.count], list[(k + list.count - 1) % list.count]] {
             let d = ahead(a.loop, a.p, agents[j].p), gap = min(d, l.Lc - d)
             if gap < 2 * l.hl + Traffic.GAP { return false }
         }
+        list.insert(i, at: k)
+        onLoop[a.loop] = list
+        for (m, j) in list.enumerated() { slot[j] = m }
         agents[i].held = []; agents[i].active = true; agents[i].waitSince = -1; agents[i].movedAt = lastT
         return true
     }
     private func vanish(_ i: Int) {
         for id in agents[i].held where holder[id] == i { holder[id] = -1 }
         agents[i].held = []; agents[i].active = false; agents[i].waitSince = -1
+        let li = agents[i].loop
+        onLoop[li].removeAll { $0 == i }
+        for (m, j) in onLoop[li].enumerated() { slot[j] = m }
     }
 
     /// Move everyone on to animation time t. want(i) says whether agent i should be out now; offscreen(i)
@@ -232,6 +254,7 @@ final class Traffic {
         let dt = lastT < 0 ? 0 : max(0, min(0.25, t - lastT))
         let first = lastT < 0
         lastT = t
+        sortLoops()
         // come and go: cars beyond the edges, strollers anywhere they won't land on someone
         for i in agents.indices {
             let w = want(i) && !agents[i].gone, off = !agents[i].car || first || offscreen(i)
@@ -294,7 +317,7 @@ final class Traffic {
     }
 
     private func offscreen(_ i: Int) -> Bool {
-        let q = pose(agents[i].loop, agents[i].p), r = loops[agents[i].loop].hl + 2
+        let q = pose(of: i), r = loops[agents[i].loop].hl + 2
         return q.x < -r || q.y < -r || q.x > Double(W) + r || q.y > Double(H) + r
     }
 }

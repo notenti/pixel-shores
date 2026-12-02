@@ -706,7 +706,7 @@ extension Scene {
             let car = cars[ci]
             guard let tr = traffic, tr.agents[ci].active else { continue }
             own("car", 0)
-            let (x, y, ux, uy) = tr.pose(tr.agents[ci].loop, tr.agents[ci].p)
+            let (x, y, ux, uy) = tr.pose(of: ci)
             if x < -6 || y < -6 || x > Wd + 6 || y > Hd + 6 { continue }
             var uu = -3.0
             while uu <= 3 { plot(x + ux * uu + 1, y + uy * uu + 1, SHADOW, 0.25 * AMT / 0.4); uu += 0.5 }
@@ -726,7 +726,7 @@ extension Scene {
         for (si, sp) in strollers.enumerated() {
             guard let tr = traffic, tr.agents[nCars + si].active else { continue }
             own("stroller", 0)
-            let (x, y, _, _) = tr.pose(tr.agents[nCars + si].loop, tr.agents[nCars + si].p)
+            let (x, y, _, _) = tr.pose(of: nCars + si)
             if x < 0 || y < 0 || x >= Wd || y >= Hd { continue }
             let step = Num.mod((t * 4 + sp.s0).rounded(.down), 2) != 0
             plot(x, y - 1, sp.hair); plot(x, y, sp.shirt); plot(x + (step ? -1 : 1), y, sp.skin, 0.8); plot(x, y + 1, sp.skin, step ? 1 : 0.6)
