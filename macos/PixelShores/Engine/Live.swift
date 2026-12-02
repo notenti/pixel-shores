@@ -82,7 +82,8 @@ enum Daylight {
     }
     static func dayKey(_ d: Date) -> Double {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
-        return Double((c.year ?? 2026) * 10000 + (c.month ?? 1) * 100 + (c.day ?? 1))
+        let y: Int = c.year ?? 2026, m: Int = c.month ?? 1, day: Int = c.day ?? 1
+        return Double(y * 10000 + m * 100 + day)
     }
     /// fireworks over the water: Friday and Saturday nights at nine, and New Year's midnight
     static func fireworksOn(_ date: Date, _ h: Double) -> Bool {
