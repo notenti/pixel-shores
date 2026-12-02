@@ -5,12 +5,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 APP="dist/Pixel Shores.app"
 rm -rf "$APP" build/macos
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/web" build/macos
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Data" build/macos
 
 # universal binary: Apple silicon and Intel
 for arch in arm64 x86_64; do
-  swiftc -O -swift-version 5 -parse-as-library -target "$arch-apple-macos13.0" macos/PixelShores/main.swift -o "build/macos/PixelShores-$arch" \
-    -framework Cocoa -framework WebKit -framework ServiceManagement
+  swiftc -O -swift-version 5 -parse-as-library -target "$arch-apple-macos13.0" macos/PixelShores/*.swift macos/PixelShores/Engine/*.swift -o "build/macos/PixelShores-$arch" \
+    -framework Cocoa -framework QuartzCore -framework Metal -framework ServiceManagement -framework IOKit
 done
 lipo -create -output "$APP/Contents/MacOS/PixelShores" build/macos/PixelShores-arm64 build/macos/PixelShores-x86_64
 
@@ -21,7 +21,9 @@ VERSION="${VERSION#v}"
 if [ -n "$VERSION" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
 fi
-cp engine.js sites.js live.js live.html "$APP/Contents/Resources/web/"
+# the coasts, times of day and weather, the real beaches, and the GPU kernel (compiled at launch)
+cp macos/PixelShores/Data/coasts.json macos/PixelShores/Data/sites.json "$APP/Contents/Resources/Data/"
+cp macos/PixelShores/Engine/Shores.metal "$APP/Contents/Resources/"
 iconutil -c icns macos/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 
 # ad-hoc signature so macOS will run a locally built app
