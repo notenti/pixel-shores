@@ -92,9 +92,18 @@ kernel void shoresKernel(texture2d<float, access::write> target [[texture(0)]],
     bool crest = false;
     const float dn = dnA[i];
     if (dn >= 0.0) {
-        const int tf2 = int(U[U_tf2]);
         if (fl & 1u) {
-            if (hash2(x, y, tf2) < 0.004) c = mixP(c, float3(255), 0.3);
+            // a soft sparkle: each pixel runs on its own clock (a low-discrepancy phase, cheaper than a hash),
+            // so sparkles swell in and out out of step instead of all popping together
+            const float st = U[U_sparkT] + fract(float(x) * 0.7548777 + float(y) * 0.5698403), sc = floor(st);
+            // and they thin out away from the glitter path (worked out only for the few that pass the first test)
+            const float h = hash2(x, y, int(sc));
+            if (h < 0.004) {
+                const float px = float(x) - U[U_gcx], py = float(y) - U[U_gcy];
+                const float a = px * U[U_gdx] + py * U[U_gdy], q = py * U[U_gdx] - px * U[U_gdy];
+                const float w = precise::exp(-(a * a * U[U_gia] + q * q * U[U_gic]));
+                if (h < 0.004 * max(0.22, w)) c = mixP(c, float3(255), 0.24 * (0.6 + 0.4 * w) * precise::sin((st - sc) * M_PI_F));
+            }
         } else {
             if (dn < 22.0) {
                 // caustics: where a pixel sits on the edge between two cells of a drifting Voronoi pattern
@@ -133,7 +142,16 @@ kernel void shoresKernel(texture2d<float, access::write> target [[texture(0)]],
             const float swash = 2.2 + 1.6 * precise::sin(U[U_s09] + float(x) * 0.035) + U[U_swT];
             if (dn < swash) c = mixP(c, FOAM, dn < swash - 1.0 ? (bay(x, y) < 0.5 ? 0.55 : 0.2) : 0.75);
             if (rock && dn < 3.0 && precise::sin(U[U_s21] + float(x) * 0.35 + float(y) * 0.25) > 0.1) c = mixP(c, FOAM, 0.7);
-            if (U[U_wcOn] > 0.5 && dn > surfZone && hash2(x >> 1, y >> 1, tf2 + int(U[U_sd])) < U[U_wcP]) c = mixP(c, FOAM, 0.8);
+            // whitecaps: each 2×2 patch runs on its own clock, breaking bright and quickly, then fading slowly
+            // back into the sea, instead of all of them jumping to new places together
+            if (U[U_wcOn] > 0.5 && dn > surfZone) {
+                const int bx = x >> 1, by = y >> 1;
+                const float wt = U[U_sparkT] * 0.4 + fract(float(bx) * 0.7548777 + float(by) * 0.5698403), wk = floor(wt);
+                if (hash2(bx, by, int(wk) + int(U[U_sd])) < U[U_wcP]) {
+                    const float f = wt - wk, e = f < 0.12 ? f / 0.12 : (1.0 - f) / 0.88;
+                    c = mixP(c, FOAM, 0.7 * e * e);
+                }
+            }
             if ((fl & 4u) && precise::sin(U[U_s26] + float(x) * 0.4 + float(y) * 0.3) > 0.0) c = mixP(c, FOAM, 0.75);
             if (wsh[i]) c = mixP(c, SHADOW, U[U_amt] * 0.9);
         }
