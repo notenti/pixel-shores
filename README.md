@@ -49,7 +49,8 @@ Click the water-waves icon in the menu bar to choose:
 | **Place** | a new place every day, keep today's, or shuffle to another |
 | **Weather** | suits the coast, or pin clear, clouds, morning fog, overcast, showers or storm |
 | **Pixel size** | chunky, standard or fine |
-| **Frame rate** | 6, 10 or 15 frames per second |
+| **Frame rate** | 4, 6, 10 or 15 frames per second (10 by default) |
+| **On battery** | no change (the default), slow down to 4 frames a second, or pause |
 | **Extras** | a time-and-weather overlay, and "Play a day in 2 minutes" |
 | **Pause**, **Open at Login**, **Quit** | |
 
@@ -59,12 +60,19 @@ The scene is drawn on a small grid (screen ÷ 4) and scaled up, so there's far l
 
 | | MacBook Pro 16" wallpaper (864×559 art pixels) |
 |---|---|
-| One frame | about 10–17 ms on a 2.3 GHz server CPU core, slower than any Apple silicon Mac |
-| At 10 frames a second | about 10–17% of one CPU core |
-| Memory | about 40 MB for the scene, plus the system web view |
-| Changing light | upcoming times of day are built in the background, a few milliseconds per frame, so the animation doesn't stall |
+| One frame | about 0.3–0.7 ms of CPU for what moves, and 0.2–0.3 ms of GPU time for every pixel, on an M4 Max |
+| Energy impact | about 5 in Activity Monitor at 10 frames a second |
+| Memory | about 290 MB; about 160 MB of it is what macOS keeps for any process that uses the GPU on an M4 Max (less on smaller GPUs) |
+| A new place | about a tenth of a second to build, in the background, while the old one keeps animating |
 
-It pauses when your displays sleep, the screen locks, or a fullscreen app covers the desktop. In Low Power Mode it drops to 6 frames a second. Each display runs its own scene. These figures come from a Linux server, not a real Mac, so treat them as estimates.
+It tries hard to stay out of your battery's way:
+
+* **The GPU draws every pixel.** The CPU only moves things: it writes the boats, people, animals and lights into sparse sprite layers the GPU reads directly, and a few dozen numbers for the light, tide and weather. One Metal compute kernel draws the water, foam, caustics, clouds, fog, light, glowing crests and palm crowns with those sprites in between, straight into a layer at one drawable pixel per art pixel. The window server scales it up with crisp pixels and matches its colours to the display.
+* **Little to upload.** A place's fixed data goes to the GPU once, and the background only when the light moves on to the next time of day.
+* **It only wakes when it draws.** One timer draws every display, so a frame is one wakeup however many displays there are, and it stops altogether while nothing is visible. Places and times of day are built on a background queue at utility priority, so macOS can keep the work on the efficiency cores.
+* **It sleeps when nobody can see it.** It pauses when your displays sleep, the screen locks, or a fullscreen app covers the desktop. In Low Power Mode it drops to 6 frames a second, and it slows down when the Mac runs hot. The **On battery** menu can slow it down or pause it if you'd rather save more.
+
+Each display runs its own scene.
 
 macOS has no public API for animated third-party wallpapers. Like other live-wallpaper apps, Pixel Shores puts a click-through window just above the desktop picture and below your icons.
 
@@ -113,92 +121,52 @@ Besides the invented coasts, Pixel Shores draws thirteen real beaches on Oʻahu 
 | `hookipa` | Hoʻokipa · North Shore Maui | windsurfers, surfers, dozens of honu hauled out on the sand |
 | `waianapanapa` | Waiʻānapanapa · Hāna Coast | black-sand cove, lava cliffs, jungle trails |
 
-"Any coast" still picks only from the invented coasts. Choose a Hawaiian beach by id (`--coast waikiki`, `live.html?coast=waikiki`) or from the **Hawaiian beaches** submenu in the Mac app.
+"Any coast" picks only from the invented coasts. Choose a Hawaiian beach from the **Hawaiian beaches** submenu.
 
-To refresh the map data or add a beach, edit `tools/beaches.json` and run:
+To refresh the map data or add a beach, edit `tools/beaches.json` and run the two scripts. They're [uv](https://docs.astral.sh/uv/) scripts, and the repo pins uv with [Hermit](https://cashapp.github.io/hermit/), so activating the environment is all the setup there is:
 
 ```sh
-node tools/fetch-osm.js osm/          # download OpenStreetMap features around each beach (Overpass API)
-node tools/build-sites.js osm/        # rebuild sites.js
-node tools/hawaii-sheet.js            # rebuild docs/hawaii.png
+. bin/activate-hermit                 # puts the repo's pinned uv on your PATH (it downloads on first use)
+tools/fetch_osm.py osm/               # download OpenStreetMap features around each beach (Overpass API)
+tools/build_sites.py osm/             # rebuild macos/PixelShores/Data/sites.json
 ```
 
 ## Weather
 
-![The same Cornish cove in clear, cloudy, overcast, foggy, rainy, stormy and snowy weather, and fog at night](docs/weather.png)
+Each day has its own weather plan, picked from the weathers that suit the coast, and it unfolds through the day:
 
-* **Clouds:** cloud shadows drift over land and water.
-* **Overcast:** flat grey light with soft shadows.
-* **Fog:** banks of fog over the water, thinner on land.
-* **Rain:** streaks, rings on the water, wet sand, closed umbrellas and an emptier beach.
-* **Storm:** darker light, bigger surf and whitecaps, with lightning when animated.
-* **Snow:** snow on the ground and trees, with falling flakes.
+* **Morning fog:** banks of fog over the water and thinner on land, burning off by late morning and drifting back in at night.
+* **Afternoon clouds:** clouds build after lunch, and their shadows drift over land and water.
+* **Passing showers:** a few bursts of rain through the day, with streaks, rings on the water, greyer light and an emptier beach.
+* **Afternoon storm:** darker light, heavy rain, a stiff wind with whitecaps, and the beach all but empty.
+* **Overcast** or **clear.**
 
-Weather is drawn before the time-of-day light, so fog turns orange at sunset, and lighthouse beams and windows glow through it at night.
-
-## Still and dynamic wallpapers
-
-Prefer a picture that doesn't move? `render.js` writes PNGs at your screen's exact resolution, and can pack the five times of day into a macOS dynamic wallpaper, one `.heic` that changes through the day on its own.
-
-```sh
-node render.js --list                                        # displays, coasts and weather
-node render.js --display mbp16 --coast maui --time golden --seed 108
-node render.js --display studio --dynamic --seed 108         # 5 times of day + a dynamic .heic
-node render.js --display mbp16 --coast skeleton --weather fog --time morning
-node render.js --display mbp14 --count 12 --sheet            # 12 random places + a contact sheet
-```
-
-This needs Node 18 or later. The `.heic` step also needs Python 3 and `pip install pillow-heif`. To use a `.heic`, double-click it and choose "Set Desktop Picture". Light appearance uses the midday frame, and Dark uses the night frame. Six samples are in `wallpapers/`.
-
-| `--display` | resolution | display |
-|---|---|---|
-| `mba13` | 2560×1664 | MacBook Air 13" |
-| `mba15` | 2880×1864 | MacBook Air 15" |
-| `mbp14` | 3024×1964 | MacBook Pro 14" |
-| `mbp16` | 3456×2234 | MacBook Pro 16" |
-| `imac` | 4480×2520 | iMac 24" |
-| `studio` | 5120×2880 | Studio Display |
-| `xdr` | 6016×3384 | Pro Display XDR |
-| `4k` | 3840×2160 | 4K UHD |
-
-Or use `--size WxH` for any other screen.
-
-## In a browser
-
-`live.html` is the same live wallpaper as a web page. Use it in any browser or in [Plash](https://sindresorhus.com/plash); add `?speed=720&hud=1` to watch a day in two minutes. `index.html` is a playground for browsing seeds, coasts, times of day and weather.
-
-| `live.html` option | default | meaning |
-|---|---|---|
-| `coast` | `auto` | a coast id, or `auto` to pick from the seed |
-| `seed` | `daily` | a number for a fixed place, or `daily` for a new place each day |
-| `scale` | `4` | screen pixels per art pixel |
-| `fps` | `10` | frames per second |
-| `weather` | `auto` | `clear`, `clouds`, `marine`, `overcast`, `showers`, `storm` |
-| `sunrise`, `sunset` | from latitude | override the daylight hours, e.g. `sunrise=6.5` |
-| `speed` | `1` | fast-forward the clock, e.g. `720` plays a day in 2 minutes |
-| `hour` | | freeze the clock at an hour, e.g. `hour=19.5` |
-| `hud` | `0` | `1` shows the place, time, weather, crowd and tide |
-| `whales`, `fireworks` | `1` | `0` turns them off |
-
-`node timelapse.js --coast cornwall --seed 12 --out day.mp4` renders a whole day to video. It needs ffmpeg. Three timelapses are in `docs/timelapse/`.
+Weather is drawn before the time-of-day light, so fog turns orange at sunset, and lighthouse beams and windows glow through it at night. You can also pin a weather from the menu.
 
 ## How it works
 
-* **A seed is a place.** The shoreline, rocks, villages, trees, props, boats and wildlife all come from one seeded random sequence, kept separate from the light and weather. So a place looks the same at every hour and in every weather.
-* **Sharp pixels at any size.** Art is drawn on a grid of screen ÷ scale pixels, enlarged by a whole number, and centre-cropped to the panel's exact resolution, so macOS shows it 1:1. Rocks, water depth and surf grow with the canvas, while people and boats keep their pixel size, so a bigger screen shows more coast rather than bigger blocks.
-* **Five lit scenes, blended.** Each time of day has its own lit ground, with shadows that point the right way. The live wallpaper blends between them as the hours pass, and the light grade blends with them.
-* **Built in the background.** Scenes are built by a generator that pauses after each small chunk of work. The live wallpaper builds the next time of day a few milliseconds per frame, well before it's needed.
+* **A seed is a place.** The shoreline, rocks, villages, trees, props, boats and wildlife all come from one seeded random sequence, kept separate from the light and weather, so a place looks the same at every hour and in every weather. The generator keeps to exact arithmetic (`Engine/Numbers.swift`), so a seed gives the same place on every Mac.
+* **Sharp pixels at any size.** Art is drawn on a grid of screen ÷ pixel-size pixels and enlarged by a whole number, centred. Rocks, water depth and surf grow with the canvas, while people and boats keep their pixel size, so a bigger screen shows more coast rather than bigger blocks.
+* **Five lit scenes, blended.** Each time of day (morning, midday, golden hour, sunset, night) has its own lit ground, with shadows that point the right way. As the hours pass the wallpaper blends between them, and builds the next one in the background before it's needed.
+
+To see a place without running the app, `tools/snapshot/run.sh` renders a frame of any coast with the app's own engine:
+
+```sh
+tools/snapshot/run.sh --coast waikiki --hour 16.5 --out waikiki.png
+tools/snapshot/run.sh --coast cornwall --seed 12 --weather storm --hour 15 --scale 2 --out storm.png
+```
+
+Three whole days, as video, are in `docs/timelapse/`.
 
 ## Repository
 
 | | |
 |---|---|
-| `engine.js` | the generator: coasts, times of day, weather, animation. Runs in Node and the browser |
-| `live.js`, `live.html` | the live wallpaper and the controller that runs its day |
-| `macos/` | the Mac app (`PixelShores/main.swift`), its icon and `build.sh` |
-| `render.js`, `make_dynamic.py` | still and dynamic wallpapers at exact resolutions |
-| `timelapse.js` | a day of the live wallpaper as MP4 |
-| `index.html` | the browser playground |
-| `test-live.html` | a test bench for the live wallpaper: the Mac app's settings as buttons, with how long each change takes and any stutter |
+| `macos/PixelShores/main.swift` | the app: menu bar, settings, the wallpaper windows and the frame timer |
+| `macos/PixelShores/Engine/` | the engine: `Scene*.swift` builds a place and moves what's in it, `Live.swift` runs its day, `Engine.swift` drives a display and the GPU, and `Shores.metal` draws the pixels |
+| `macos/PixelShores/Data/` | `coasts.json` (the sixteen coasts, times of day and weather) and `sites.json` (the real beaches' maps) |
+| `macos/build.sh`, `macos/Info.plist`, `macos/AppIcon.iconset` | the build |
+| `tools/beaches.json`, `tools/fetch_osm.py`, `tools/build_sites.py` | the real beaches' OpenStreetMap data (uv scripts) |
+| `bin/` | [Hermit](https://cashapp.github.io/hermit/): the repo's pinned tools (uv) |
+| `tools/snapshot/` | renders a frame of a coast to a PNG |
 | `docs/` | the images and videos in this README |
-| `wallpapers/` | six sample dynamic wallpapers |
