@@ -46,7 +46,7 @@ struct LiveInputs {
 
 /// The shader inputs, by name; Shores.metal gets a #define for each, so they're named in one place only.
 enum GU: Int, CaseIterable {
-    case W, H, sd, bio, surfZone, waveP, surfAmp, waveOff, waveSet, s09, s21, s26, tf2,
+    case W, H, sd, bio, surfZone, waveP, surfAmp, waveOff, waveSet, s09, s21, s26, tf2, sparkT, gcx, gcy, gdx, gdy, gia, gic,
          swT, wcOn, wcP, amt, foamR, foamG, foamB, causR, causG, causB, cauPh, cauG, cauGW, tide22,
          wc0R, wc0G, wc0B, cloudAmt, fogAmt, cWind, fWind, svx, svy, cTW, ctw, cth, cpad, fTW, ftw, fth, fpad,
          gradeOn, grey, dark, m0, m1, m2, a0, a1, a2, lightning, crestGlow, fireworks, shadowR, shadowG, shadowB,
@@ -147,8 +147,21 @@ extension Scene {
         let wv = t * waveV, ck = Num.mod((Num.modP(t, CPER) / CPER * CFRAMES).rounded(.down), CFRAMES)
         u(.W, Wd); u(.H, Hd); u(.sd, sd); u(.bio, B["bio"].truthy ? 1 : 0); u(.surfZone, surfZone); u(.waveP, waveP); u(.surfAmp, surfAmp)
         u(.waveOff, Num.modP(wv, waveP)); u(.waveSet, (wv / waveP).rounded(.down))
-        u(.s09, Num.modP(t * 0.9, TAU)); u(.s21, Num.modP(t * 2.1, TAU)); u(.s26, Num.modP(t * 2.6, TAU)); u(.tf2, tf2)
+        u(.s09, Num.modP(t * 0.9, TAU)); u(.s21, Num.modP(t * 2.1, TAU)); u(.s26, Num.modP(t * 2.6, TAU)); u(.tf2, tf2); u(.sparkT, Num.modP(t * 0.6, 65536))
         u(.swT, swT); u(.wcOn, wcOn ? 1 : 0); u(.wcP, wcP); u(.amt, AMT)
+        // the glitter path: sunlight (or moonlight) glitters where the water reflects it, a patch toward the
+        // sun, round and overhead at midday, drawn out longer and narrower toward the sun as it sinks
+        let svLen = (SVd.x * SVd.x + SVd.y * SVd.y).squareRoot(), low = Colour.clamp((svLen - 3) / 6.5, 0, 1)
+        let gdx = svLen > 0.01 ? -SVd.x / svLen : 0, gdy = svLen > 0.01 ? -SVd.y / svLen : -1, gR = max(Wd, Hd) * 0.5
+        let gcx = Colour.clamp(Wd / 2 + gdx * gR * (0.15 + 0.55 * low), Wd * 0.1, Wd * 0.9)
+        let gcy = Colour.clamp(Hd / 2 + gdy * gR * (0.15 + 0.55 * low), Hd * 0.08, Hd * 0.92)
+        let gsA = gR * (0.4 + 0.2 * low), gsC = gR * (0.32 - 0.2 * low)
+        let gia = 1 / (2 * gsA * gsA), gic = 1 / (2 * gsC * gsC)
+        u(.gcx, gcx); u(.gcy, gcy); u(.gdx, gdx); u(.gdy, gdy); u(.gia, gia); u(.gic, gic)
+        func glitter(_ x: Double, _ y: Double) -> Double {
+            let px = x - gcx, py = y - gcy, a = px * gdx + py * gdy, c = py * gdx - px * gdy
+            return exp(-(a * a * gia + c * c * gic))
+        }
         u(.foamR, foam.x); u(.foamG, foam.y); u(.foamB, foam.z); u(.causR, colCaustic.x); u(.causG, colCaustic.y); u(.causB, colCaustic.z)
         u(.cauPh, ck / CFRAMES * CPER * 0.8); u(.cauG, cg); u(.cauGW, Double(cgw))
         u(.tide22, live.tide * 2.2); u(.wc0R, WC[0].x); u(.wc0G, WC[0].y); u(.wc0B, WC[0].z)
@@ -930,14 +943,20 @@ extension Scene {
         u(.lightning, WX["lightning"].truthy && Num.mod(t, 7.3) < 0.14 ? 1 : 0)
 
         // --- emissive light ---
-        let tg = (t * 6).rounded(.down)
         LAY = gp.lights
         u(.crestGlow, lightsOn && night && B["bio"].truthy ? 1 : 0)
+        // Sun glints: each one holds its spot for a while and swells in and out at part strength, out of step
+        // with the others. They gather in the glitter path, brightest at its heart, and are rare outside it.
         let nGlint = Int(Num.round(live.glint * Wd * Hd / 57600))
         for k in 0..<max(0, nGlint) {
-            let n = Int((Noise.hash2(Double(k), tg, sd) * Double(waterIdx.count)).rounded(.down))
-            if waterDn[n] < 14 || WSH[Int(waterIdx[n])] != 0 { continue }
-            LAY.set(Int(waterIdx[n]), Colour.pack(live.glintC))
+            let K = Double(k), life = 1.4 + Noise.hash2(K, 7, sd) * 1.2
+            let age = t / life + Noise.hash2(K, 8, sd), cyc = age.rounded(.down)
+            let n = Int((Noise.hash2(K, cyc, sd) * Double(waterIdx.count)).rounded(.down))
+            let i = Int(waterIdx[n])
+            if waterDn[n] < 14 || WSH[i] != 0 { continue }
+            let w = glitter(Double(i % W), Double(i / W))
+            if Noise.hash2(K, cyc, sd + 3) > max(0.04, w) { continue }
+            LAY.put(i, live.glintC, 0.6 * (0.4 + 0.6 * w) * sin((age - cyc) * .pi))
         }
         func glow(_ x: Double, _ y: Double, _ c: RGB, _ r0: Double, _ a: Double) {
             let r = fogAmt > 0.2 || rainAmt > 0.2 ? Num.round(r0 * 1.8) : r0
