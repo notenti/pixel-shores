@@ -25,6 +25,7 @@ Pixel Shores draws a seaside from above, one pixel at a time, and keeps it alive
 * **The sea moves:** a 12.4-hour tide moves the waterline up and down the beach, and an afternoon sea breeze adds whitecaps.
 * **Each day has its own weather** suited to the coast: morning fog that burns off by eleven, afternoon cloud, passing showers, an afternoon storm, overcast, or clear.
 * **After dark**, windows, lanterns, torches, lighthouse beams, boat lights and bonfires come on, and the Maldives lagoon glows blue where the waves break.
+* **Comings and goings:** now and then a car pulls over at the kerb and a family gets out, walks down to the sand, rolls out a towel and heads into the sea; later they come back, pack up and drive off into the traffic. Where there's no road, people walk in along a path. More arrive as the beach fills up and more leave as it empties.
 * **Events:** fireworks over the water on Friday and Saturday nights at nine, and at midnight on New Year's Eve. On Lava Point, a cliff diver jumps at sunset.
 
 ### Get it

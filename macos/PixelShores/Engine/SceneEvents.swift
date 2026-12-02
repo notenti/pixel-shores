@@ -1,0 +1,944 @@
+// Now and then: things that happen on the beach at random, so a place never runs like clockwork.
+//
+// Everything else in a scene follows the clock: the crowd fills the sand by lunch, towels come and go as it
+// does, cars go round their lanes. The happenings are the stories in between, with a beginning and an end,
+// that leave the beach a little changed. A director looks around every few seconds and, if the moment suits
+// one (the light, how busy the beach is, whether it's filling up or emptying), starts it. Each kind keeps its
+// own gap between turns, with some jitter, so nothing comes round on a beat.
+//
+// Coming and going: one of the cars on the road pulls over to the kerb and parks (or, where there's no road,
+// people walk in off the edge of the scene), the people get out, walk down to a spot on the sand and roll out
+// a towel; one lies down and the other goes in for a swim. Later the same people come out of the sea, roll the
+// towel up, walk back to their car and pull out into the traffic again. The towels they leave out (or take
+// away) stay that way until the crowd catches up with them.
+//
+// Like everything else, they keep out of each other's way: a way is found round whatever's put down on the
+// sand, the swimmers and the crabs; nobody steps into a road with a car coming, or across a footpath or a
+// beach walker's way with someone on it; and two happenings never set off along ways that meet.
+
+import Foundation
+
+/// How someone in a happening looks.
+struct Beachgoer { var hair, skin, shirt: RGB }
+
+/// The frame's own pens (so the overlap check sees what a happening draws, like everything else).
+struct Pens {
+    let plot: (Double, Double, RGB, Double) -> Void
+    let plotW: (Double, Double, RGB, Double) -> Void
+    let towel: (Double, Double, RGB) -> Void
+    let own: (String) -> Void
+}
+
+fileprivate struct MinHeap {
+    var k: [Float] = [], v: [Int32] = []
+    var isEmpty: Bool { k.isEmpty }
+    mutating func push(_ key: Float, _ val: Int32) {
+        k.append(key); v.append(val)
+        var i = k.count - 1
+        while i > 0 { let p = (i - 1) / 2; if k[p] <= k[i] { break }; k.swapAt(p, i); v.swapAt(p, i); i = p }
+    }
+    mutating func pop() -> (Float, Int32) {
+        let top = (k[0], v[0]), lk = k.removeLast(), lv = v.removeLast()
+        if !k.isEmpty {
+            k[0] = lk; v[0] = lv
+            var i = 0
+            let n = k.count
+            while true {
+                let l = 2 * i + 1, r = l + 1
+                var m = i
+                if l < n && k[l] < k[m] { m = l }
+                if r < n && k[r] < k[m] { m = r }
+                if m == i { break }
+                k.swapAt(m, i); v.swapAt(m, i); i = m
+            }
+        }
+        return top
+    }
+}
+
+final class Happenings {
+    unowned let s: Scene
+    private var rng: Mulberry32
+    func R() -> Double { rng.next() }
+    func range(_ a: Double, _ b: Double) -> Double { a + R() * (b - a) }
+
+    struct Now { var t = 0.0, dt = 0.0, hour = 12.0, crowd = 1.0, walkers = 1.0, lights = 0.0, trend = 0.0, amt = 0.3 }
+    private(set) var now = Now()
+
+    /// Each towel: 0 out as the crowd says; 1 put away (not here yet, or packed up and gone); 2 out whatever the
+    /// crowd says; 3 out, with nobody lying on it (they're up and about)
+    var mode: [UInt8]
+    /// towels a happening is busy with
+    var claimed = Set<Int>()
+    /// traffic cars taken off the road (parked, or pulling in or out)
+    private(set) var held = Set<Int>()
+    /// cars parked at the kerb by the people who came in them
+    struct Parked { var spot: Int; var agent: Int; var c: RGB; var x, y, ux, uy: Double; var towel: Int }
+    private(set) var parked: [Parked] = []
+    /// where the parked cars stand, which nobody walks through
+    private var parkedMask: [UInt8] = []
+    private(set) var outings: [Outing] = []
+    private var nextLook = 0.0, lastT = -1.0, crowdSlow = -1.0
+    private var notBefore: [String: Double] = [:]
+    /// for a look at one: start this kind at the next look, whatever the moment
+    static var force: String? = nil
+    /// for a look at what's happening: told of each happening as it starts, parks, sets out and ends
+    static var trace: ((String) -> Void)? = nil
+
+    init(_ s: Scene) {
+        self.s = s
+        rng = Mulberry32(UInt32(bitPattern: Num.i32(s.seed * 7919 + 4111)))
+        mode = [UInt8](repeating: 0, count: s.towelsLive.count)
+        parkedMask = [UInt8](repeating: 0, count: s.N)
+        nextLook = 4 + rng.next() * 10
+    }
+
+    func holds(_ agent: Int) -> Bool { held.contains(agent) }
+    func towelMode(_ k: Int) -> UInt8 { k < mode.count ? mode[k] : 0 }
+    func hold(_ agent: Int) { held.insert(agent) }
+    func release(_ agent: Int) { held.remove(agent) }
+
+    // MARK: - the director
+
+    /// Move every happening on to animation time t, and perhaps start another.
+    func step(_ t: Double, _ live: LiveInputs) {
+        let dt = lastT < 0 ? 0 : max(0, min(1, t - lastT))
+        lastT = t
+        // whether the beach is filling up or emptying: the crowd against where it was a few minutes ago
+        crowdSlow = crowdSlow < 0 ? live.crowd : crowdSlow + (live.crowd - crowdSlow) * min(1, dt / 300)
+        now = Now(t: t, dt: dt, hour: live.hour, crowd: live.crowd, walkers: live.walkers, lights: live.lights, trend: live.crowd - crowdSlow, amt: live.amt)
+        // a new day: whatever was left out overnight has gone
+        if live.hour < 4 && outings.isEmpty && (!parked.isEmpty || mode.contains { $0 != 0 }) { reset() }
+        tidy()
+        outings = outings.filter { $0.step(now) }
+        if t >= nextLook {
+            nextLook = t + range(4, 12)
+            look()
+        }
+    }
+
+    func draw(_ t: Double, _ pen: Pens) {
+        for p in parked { pen.own("parked car"); Happenings.car(p.x, p.y, p.ux, p.uy, p.c, now.amt, pen.plot) }
+        for o in outings { o.draw(t, pen) }
+    }
+
+    /// towels the happenings set out or took away go back to the crowd's say once the crowd agrees with them
+    private func tidy() {
+        let c = now.crowd
+        for k in mode.indices where mode[k] != 0 && !claimed.contains(k) {
+            let v = s.towelsLive[k].vis
+            if (mode[k] == 1 && v > c) || (mode[k] >= 2 && v <= c) { mode[k] = 0 }
+        }
+    }
+
+    private func reset() {
+        for p in parked { held.remove(p.agent) }
+        parked = []; claimed = []
+        for i in parkedMask.indices { parkedMask[i] = 0 }
+        for k in mode.indices { mode[k] = 0 }
+    }
+
+    private func ready(_ kind: String) -> Bool { now.t >= notBefore[kind, default: 0] }
+
+    /// Is now the moment for something? Weigh up each kind that could happen, and perhaps start one.
+    private func look() {
+        if let f = Happenings.force { Happenings.force = nil; start(f); return }
+        if outings.count >= 2 { return }
+        let n = now
+        // filling up, more arrive; emptying, more leave; in between, a bit of both
+        let up = Colour.clamp(0.5 + n.trend * 25, 0.1, 1)
+        let overdue = mode.indices.contains { mode[$0] == 2 && !claimed.contains($0) && s.towelsLive[$0].vis > n.crowd + 0.1 }
+        var options: [(String, Double)] = []
+        if n.lights < 0.5 && n.crowd > 0.08 && ready("arrive") { options.append(("arrive", up)) }
+        if n.lights < 0.85 && ready("leave") { options.append(("leave", 1.1 - up + (overdue || (!parked.isEmpty && n.crowd < 0.2) ? 1 : 0))) }
+        let tot = options.reduce(0) { $0 + $1.1 }
+        // most looks find nothing worth starting
+        var r = R() * max(tot, 1.6)
+        for (k, w) in options {
+            r -= w
+            if r <= 0 { start(k); return }
+        }
+    }
+
+    @discardableResult
+    private func start(_ kind: String) -> Bool {
+        var o: Outing? = nil
+        // a few goes at it: the first towel picked may have no way to it clear of what's already going on
+        for _ in 0..<2 where o == nil {
+            switch kind {
+            case "arrive": if let k = pickTowel(arriving: true) { o = Outing.arrive(self, k) }
+            case "leave": if let k = pickTowel(arriving: false) { o = Outing.leave(self, k) }
+            default: return false
+            }
+            if let x = o, clashes(x) { o = nil }
+        }
+        guard let o else { return false }
+        o.begin()
+        outings.append(o)
+        notBefore[kind] = now.t + range(25, 80)
+        Happenings.trace?(String(format: "%6.1f %@ towel %d at (%.0f, %.0f) (%@, party of %d)", now.t, kind, o.k, o.tw.x, o.tw.y, o.byCar ? "by car" : "on foot", o.party.count))
+        return true
+    }
+
+    /// would a happening's ways come close to any other's?
+    func clashes(_ a: Outing) -> Bool { outings.contains { $0 !== a && meets(a, $0) } }
+    /// do two happenings' ways come close anywhere?
+    private func meets(_ a: Outing, _ b: Outing) -> Bool {
+        let pa = a.footprint(), pb = b.footprint()
+        for p in pa { for q in pb where abs(p.x - q.x) < 6 && abs(p.y - q.y) < 6 { return true } }
+        return false
+    }
+
+    /// A towel for someone to come to (one that isn't out, most likely one about to be), or for someone to leave
+    /// (one that's out, most likely one about to go, or set out by someone who should have gone by now).
+    private func pickTowel(arriving: Bool) -> Int? {
+        let c = now.crowd
+        var list: [(Int, Double)] = []
+        var tot = 0.0
+        for (k, tw) in s.towelsLive.enumerated() where !claimed.contains(k) {
+            let shown = mode[k] >= 2 || (mode[k] == 0 && tw.vis <= c)
+            var w: Double
+            if arriving {
+                if shown { continue }
+                w = mode[k] == 1 && tw.vis <= c ? 2 : exp(-(tw.vis - c) / 0.12)
+            } else {
+                if !shown { continue }
+                w = mode[k] == 2 && tw.vis > c ? 3 : exp(-max(0, c - tw.vis) / 0.12)
+                if parked.contains(where: { $0.towel == k }) { w *= 2 }
+            }
+            list.append((k, w)); tot += w
+        }
+        guard tot > 0 else { return nil }
+        var r = R() * tot
+        for (k, w) in list { r -= w; if r <= 0 { return k } }
+        return list.last?.0
+    }
+
+    // MARK: - keeping out of the way
+
+    func isRoad(_ p: P2) -> Bool { s.T[cell(p)] == 6 || laneNear[cell(p)] != 0 }
+
+    /// someone at p is on a beach walker's way (within a step or two of it)
+    private func onCourse(_ p: P2) -> Bool {
+        for wk in s.walkers where !(wk.vis > now.walkers) {
+            let y = wk.path ? wk.y + 1 : s.courses[wk.course].at(p.x) + 1
+            if !y.isNaN && abs(y - p.y) < 3.5 { return true }
+        }
+        return false
+    }
+
+    /// someone at p is where they must keep moving: crossing a road, a footpath or a beach walker's way
+    func crossing(_ p: P2) -> Bool { isRoad(p) || strollNear[cell(p)] != 0 || onCourse(p) }
+
+    /// Would someone stepping from `cur` to `next` walk into something, now or in the next few seconds? Cars
+    /// coming (before stepping onto a road), people strolling or walking the beach, and those of the same party
+    /// ahead of them. Once crossing something they don't stop in the middle of it.
+    func busy(_ cur: P2, _ ahead: [P2], me: Outing, leg: Int) -> Bool {
+        let next = ahead[0]
+        func near(_ x: Double, _ y: Double, _ r: Double) -> Bool { abs(x - next.x) < r && abs(y - next.y) < r }
+        let mid = crossing(cur)
+        for o in outings { if let c = o.car, near(c.x, c.y, 7) { return true } }
+        if let tr = s.traffic {
+            let nC = s.cars.count
+            if !mid {
+                for si in s.strollers.indices where tr.agents[nC + si].active {
+                    let a = tr.agents[nC + si]
+                    for k in 0...6 { let q = tr.pose(a.loop, a.p + a.v * Double(k) * 0.5); if ahead.contains(where: { abs(q.x - $0.x) < 4.5 && abs(q.y - $0.y) < 4.5 }) { return true } }
+                }
+            }
+        }
+        if !mid {
+            for wk in s.walkers where !(wk.vis > now.walkers) {
+                for k in 0...8 {
+                    let x = s.wrapX(wk.x0 + wk.vx * (now.t + Double(k) * 0.5)), y = wk.path ? wk.y : s.courses[wk.course].at(x)
+                    if !y.isNaN && ahead.contains(where: { abs(x - $0.x) < 6 && abs(y + 1 - $0.y) < 5.5 }) { return true }
+                }
+            }
+        }
+        // (those ahead who've got there are where the rest are going: no need to wait for them)
+        for f in me.figures() where f.leg >= 0 && f.leg < leg && !me.arrived(f.leg) { if near(f.p.x, f.p.y, 3) { return true } }
+        if !mid { for c in s.carState where c.on { if near(c.x, c.y, 5) { return true } } }
+        return false
+    }
+
+    /// Before stepping onto a road: will the way across it (as far as it runs on the road) be clear of every car
+    /// coming, all the time they're on it? Those out of sight count too: they come back on at the edges.
+    func roadClear(_ pl: PathLine, from s0: Double, speed: Double) -> Bool {
+        guard let tr = s.traffic else { return true }
+        var pts: [(P2, Double)] = [], d = 0.0
+        while d < 80 { let p = pathAt(pl, s0 + d).p; if d > 2 && !isRoad(p) || s0 + d >= pl.L { break }; pts.append((p, d / speed)); d += 1.5 }
+        let T = (pts.last?.1 ?? 0) + 1.5
+        for o in outings { if let c = o.car, pts.contains(where: { Num.hypot($0.0.x - c.x, $0.0.y - c.y) < 30 }) { return false } }
+        // a car can't be anywhere sooner than its pace would get it there (it may well be later, held up at a
+        // junction): so the way's clear where every car either has gone by or can't get there before they've crossed
+        for (i, a) in tr.agents.enumerated() where a.car && !a.gone && !held.contains(i) {
+            let reach = a.v * (T + 1)
+            let here = tr.pose(a.loop, a.p)
+            if !pts.contains(where: { Num.hypot($0.0.x - here.x, $0.0.y - here.y) < reach + 12 }) { continue }
+            for (k, q) in tr.points(a.loop, from: a.p - 6, to: a.p + reach, step: 1.5).enumerated() {
+                let when = max(0, Double(k) * 1.5 - 6) / a.v
+                for (p, at) in pts where when <= at + 1 && abs(p.x - q.x) < 6 && abs(p.y - q.y) < 6 { return false }
+            }
+        }
+        return true
+    }
+
+    func park(_ p: Parked) {
+        parked.append(p)
+        for q in Happenings.carCells(p.x, p.y, p.ux, p.uy) { parkedMask[cell(q)] = 1 }
+        Happenings.trace?(String(format: "%6.1f   car parks at the kerb for towel %d at (%.0f, %.0f)", now.t, p.towel, p.x, p.y))
+    }
+    func unpark(_ towel: Int) -> Parked? {
+        guard let i = parked.firstIndex(where: { $0.towel == towel }) else { return nil }
+        let p = parked.remove(at: i)
+        for q in Happenings.carCells(p.x, p.y, p.ux, p.uy) { parkedMask[cell(q)] = 0 }
+        for o in parked { for q in Happenings.carCells(o.x, o.y, o.ux, o.uy) { parkedMask[cell(q)] = 1 } }
+        return p
+    }
+    /// the pixels a car covers (and a pixel round it)
+    static func carCells(_ x: Double, _ y: Double, _ ux: Double, _ uy: Double) -> [P2] {
+        var out: [P2] = []
+        for uu in stride(from: -4.0, through: 4.0, by: 0.5) { for v in stride(from: -2.0, through: 2.0, by: 0.5) { out.append(P2(x + ux * uu - uy * v, y + uy * uu + ux * v)) } }
+        return out
+    }
+
+    // MARK: - finding the way
+
+    static let STEPS: [(Int, Int, Float)] = [(1, 0, 1), (-1, 0, 1), (0, 1, 1), (0, -1, 1), (1, 1, 1.414), (1, -1, 1.414), (-1, 1, 1.414), (-1, -1, 1.414)]
+    private var distBuf: [Float] = [], prevBuf: [Int32] = []
+
+    /// The cheapest way (eight ways round, Dijkstra) from any of `from` to the first pixel `goal` accepts, over
+    /// pixels `cost` allows (nil: can't go there), from start to goal; none if it would cost more than `limit`
+    /// (so a search with nowhere to go gives up before it has looked everywhere).
+    func route(from: [Int], cost: (Int) -> Float?, goal: (Int) -> Bool, limit: Float = 1400) -> [Int]? {
+        let W = s.W, H = s.H
+        if distBuf.count != s.N { distBuf = [Float](repeating: .infinity, count: s.N); prevBuf = [Int32](repeating: -1, count: s.N) }
+        var touched: [Int] = [], heap = MinHeap()
+        defer { for i in touched { distBuf[i] = .infinity; prevBuf[i] = -1 } }
+        for i in from where i >= 0 && i < s.N && distBuf[i] > 0 { distBuf[i] = 0; touched.append(i); heap.push(0, Int32(i)) }
+        while !heap.isEmpty {
+            let (d, iv) = heap.pop(), i = Int(iv)
+            if d > distBuf[i] { continue }
+            if d > limit { return nil }
+            if goal(i) {
+                var path = [i], j = Int(prevBuf[i])
+                while j >= 0 { path.append(j); j = Int(prevBuf[j]) }
+                return path.reversed()
+            }
+            let x = i % W, y = i / W
+            for (dx, dy, w) in Happenings.STEPS {
+                let X = x + dx, Y = y + dy
+                if X < 0 || Y < 0 || X >= W || Y >= H { continue }
+                let j = Y * W + X
+                guard let c = cost(j) else { continue }
+                let nd = d + c * w
+                if nd < distBuf[j] {
+                    if distBuf[j] == .infinity { touched.append(j) }
+                    distBuf[j] = nd; prevBuf[j] = Int32(i); heap.push(nd, Int32(j))
+                }
+            }
+        }
+        return nil
+    }
+
+    func cell(_ p: P2) -> Int {
+        let x = Int(Colour.clamp(Num.round(p.x), 0, Double(s.W - 1))), y = Int(Colour.clamp(Num.round(p.y), 0, Double(s.H - 1)))
+        return y * s.W + x
+    }
+    func pt(_ i: Int) -> P2 { P2(Double(i % s.W), Double(i / s.W)) }
+    func inRect(_ i: Int, _ r: Rect) -> Bool {
+        let x = Double(i % s.W), y = Double(i / s.W)
+        return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
+    }
+
+    /// What it takes to walk over a pixel: footpaths and lawns are easy, sand fine (round anything put down on it),
+    /// scrub and rock hard going, roads and footpaths crossed rather than walked along; never the water, buildings,
+    /// pools, a parked car or the people and animals that stay about one place.
+    func walkCost(_ i: Int, _ allow: Rect?, roads: Bool = true) -> Float? {
+        // their own towel, and the pixel round it (where they step on and off)
+        if let r = allow {
+            let x = Double(i % s.W), y = Double(i / s.W)
+            if x >= r.x - 1 && y >= r.y - 1 && x < r.x + r.w + 1 && y < r.y + r.h + 1 && (inRect(i, r) || (s.occ[i] == 0 && s.T[i] == 1)) { return 1 }
+        }
+        let c = walkBase[i]
+        if c < 0 || parkedMask[i] != 0 || (!roads && c >= 9) { return nil }
+        return c
+    }
+    /// what each pixel costs to walk over, apart from parked cars (-1: can't), worked out once
+    private lazy var walkBase: [Float] = {
+        var m = [Float](repeating: -1, count: s.N)
+        for i in 0..<s.N {
+            if s.over[i] != 0 || avoid[i] != 0 { continue }
+            let busy: Float = strollNear[i] != 0 || courseNear[i] != 0 ? 3 : 0
+            switch s.T[i] {
+            case 1: m[i] = occNear[i] != 0 ? -1 : 1.2 + busy
+            case 2: m[i] = 5
+            case 3: m[i] = 2.5 + busy
+            case 4: m[i] = s.sub[i] == 3 ? (s.occ[i] != 0 ? -1 : 1.5) : 1.4 + busy
+            case 5: m[i] = 2 + busy
+            case 6: m[i] = laneNear[i] != 0 ? 9 : 2.5
+            default: break
+            }
+        }
+        return m
+    }()
+
+    /// pixels round the people and animals that stay about one place (swimmers, snorkelers, crabs, chickens,
+    /// kite flyers): a way never goes through them
+    lazy var avoid: [UInt8] = {
+        var m = [UInt8](repeating: 0, count: s.N)
+        func disc(_ x: Double, _ y: Double, _ r: Double) {
+            let ri = Int(r.rounded(.up))
+            for dy in -ri...ri { for dx in -ri...ri where Double(dx * dx + dy * dy) <= r * r {
+                let X = Int(Num.round(x)) + dx, Y = Int(Num.round(y)) + dy
+                if X >= 0 && Y >= 0 && X < s.W && Y < s.H { m[Y * s.W + X] = 1 }
+            } }
+        }
+        for sw in s.swimmers { disc(sw.x, sw.y + 1, 6) }
+        for sn in s.snorkelers { disc(sn.x, sn.y + 2, 6 + sn.drift * 8) }
+        for cb in s.crabs { for dx in stride(from: -3.0, through: 3.0, by: 1) { disc(cb.x + dx, s.shoreAt(cb.x + dx) + cb.off, 3) } }
+        for ck in s.chickens { disc(ck.x, ck.y, 5) }
+        for f in s.flags { disc(f.x + 1, f.y, 4) }
+        for cp in s.camps { disc(cp.x + 4, cp.y + 5, 9) }
+        for tr in s.trucks { for k in 0..<6 { disc(tr.x + 8, tr.y + 4 + Double(k) * 2, 3) }; disc(tr.x + 9, tr.y + 10, 4) }
+        if let v = s.volley { for k in 0..<5 { disc(v.x + Double(k) * 6, v.y + 6, 9) } }
+        for k in s.kites { disc(k.x, k.y, 3) }
+        for tt in s.tortoises { for dx in stride(from: -6.0, through: 6.0, by: 2) { disc(tt.x + dx, tt.y, 6) } }
+        for cr in s.critters { disc(cr.x, cr.y, cr.r + 7) }
+        for pg in s.penguins { disc(pg.x, pg.y, pg.swim ? 13 : 7) }
+        for pn in s.pinnipeds { disc(pn.x, pn.y, 7) }
+        return m
+    }()
+
+    /// pixels next to anything put down (someone a pixel wide walking past mustn't brush it)
+    lazy var occNear: [UInt8] = {
+        var m = [UInt8](repeating: 0, count: s.N)
+        let W = s.W, H = s.H
+        for y in 0..<H { for x in 0..<W where s.occ[y * W + x] != 0 {
+            for dy in -1...1 { for dx in -1...1 { let X = x + dx, Y = y + dy; if X >= 0 && Y >= 0 && X < W && Y < H { m[Y * W + X] = 1 } } }
+        } }
+        return m
+    }()
+
+    /// pixels on the beach walkers' ways (crossed rather than walked along: they don't stop for anyone)
+    lazy var courseNear: [UInt8] = {
+        var m = [UInt8](repeating: 0, count: s.N)
+        for wk in s.walkers where !wk.path {
+            for x in 0..<s.W {
+                let y = s.courses[wk.course].at(Double(x))
+                if y.isNaN { continue }
+                for dy in -2...4 { let Y = Int(Num.round(y)) + dy; if Y >= 0 && Y < s.H { m[Y * s.W + x] = 1 } }
+            }
+        }
+        return m
+    }()
+
+    /// pixels close to where the traffic drives
+    lazy var laneNear: [UInt8] = near(of: carLoops(), r: 3)
+    /// pixels close to where people stroll the footpaths
+    lazy var strollNear: [UInt8] = {
+        guard let tr = s.traffic else { return [UInt8](repeating: 0, count: s.N) }
+        return near(of: Array(Set(tr.agents.filter { !$0.car && !$0.gone }.map { $0.loop })), r: 3)
+    }()
+
+    private func near(of loops: [Int], r: Int) -> [UInt8] {
+        var m = [UInt8](repeating: 0, count: s.N)
+        guard let tr = s.traffic else { return m }
+        for li in loops {
+            var p = 0.0
+            while p < tr.loops[li].Lc {
+                let q = tr.pose(li, p)
+                for dy in -r...r { for dx in -r...r {
+                    let X = Int(Num.round(q.x)) + dx, Y = Int(Num.round(q.y)) + dy
+                    if X >= 0 && Y >= 0 && X < s.W && Y < s.H { m[Y * s.W + X] = 1 }
+                } }
+                p += 1
+            }
+        }
+        return m
+    }
+
+    func carLoops() -> [Int] {
+        guard let tr = s.traffic else { return [] }
+        return Array(Set(tr.agents.filter { $0.car && !$0.gone }.map { $0.loop })).sorted()
+    }
+
+    /// where people can walk in from off the scene: the edge of the land, never a road or a car park
+    private lazy var exitMask: [UInt8] = {
+        var m = [UInt8](repeating: 0, count: s.N)
+        let W = s.W, H = s.H
+        func ok(_ i: Int) -> Bool { let t = s.T[i]; return (t == 3 || t == 4 || t == 5) && s.over[i] == 0 && !(t == 4 && s.sub[i] == 3) && laneNear[i] == 0 }
+        for x in 0..<W { for y in [0, H - 1] where ok(y * W + x) { m[y * W + x] = 1 } }
+        for y in 0..<H { for x in [0, W - 1] where ok(y * W + x) { m[y * W + x] = 1 } }
+        return m
+    }()
+
+    /// a way from a pixel off the edge of the scene, ending a few steps beyond it (across no road with traffic
+    /// on it, if there's a way round)
+    func exitRoute(from a: P2, allow: Rect?) -> [P2]? {
+        guard let cells = route(from: [cell(a)], cost: { self.walkCost($0, allow, roads: false) }, goal: { self.exitMask[$0] != 0 }, limit: 900)
+                ?? route(from: [cell(a)], cost: { self.walkCost($0, allow) }, goal: { self.exitMask[$0] != 0 }) else { return nil }
+        var pts = cells.map(pt)
+        let e = pts[pts.count - 1], W = Double(s.W - 1), H = Double(s.H - 1)
+        let out = e.x <= 0 ? P2(-1, 0) : e.x >= W ? P2(1, 0) : e.y >= H ? P2(0, 1) : P2(0, -1)
+        for k in 1...8 { pts.append(e + out * Double(k)) }
+        return pts
+    }
+
+    /// a way from a spot on the sand down to the sea and a few strokes out (clear of anyone already in it)
+    func seaRoute(from a: P2, allow: Rect?) -> [P2]? {
+        func sea(_ i: Int) -> Bool { s.T[i] == 0 && s.isRiv[i] == 0 && s.over[i] == 0 && s.occ[i] == 0 && avoid[i] == 0 }
+        guard let cells = route(from: [cell(a)], cost: { i in self.s.T[i] == 0 ? (sea(i) ? 1 : nil) : self.walkCost(i, allow) }, goal: sea, limit: 260) else { return nil }
+        var pts = cells.map(pt)
+        let n = pts.count, e = pts[n - 1], b = pts[max(0, n - 4)]
+        var d = e - b
+        let L = (d.x * d.x + d.y * d.y).squareRoot()
+        d = L > 0.1 ? d / L : P2(0, -1)
+        for k in 1...6 { let q = e + d * Double(k); if !sea(cell(q)) { break }; pts.append(q) }
+        return pts
+    }
+
+    func path(_ pts: [P2], reach: Int = 2) -> PathLine {
+        let cum = s.cumulative(pts)
+        return s.smoothed(PathLine(pts: pts, cum: cum, L: cum[cum.count - 1]), reach: reach)
+    }
+
+    // MARK: - parking at the kerb
+
+    /// A place at the kerb a car can pull over to: off its lane, clear of the other lanes and of junctions and
+    /// crossings for a car's length or two either side (where it slows down, and where it pulls out again).
+    struct Spot { var li: Int; var q: Double; var c: P2; var u: P2 }
+    static let KERB = 4.4
+
+    lazy var spots: [Spot] = findSpots()
+
+    private func findSpots() -> [Spot] {
+        guard let tr = s.traffic else { return [] }
+        let loops = carLoops(), W = s.W, H = s.H
+        // which lane runs close by each pixel (-2: more than one)
+        var owner = [Int16](repeating: -1, count: s.N)
+        for li in loops {
+            var p = 0.0
+            while p < tr.loops[li].Lc {
+                let q = tr.pose(li, p)
+                for dy in -2...2 { for dx in -2...2 {
+                    let X = Int(Num.round(q.x)) + dx, Y = Int(Num.round(q.y)) + dy
+                    if X >= 0 && Y >= 0 && X < W && Y < H { let i = Y * W + X; owner[i] = owner[i] == -1 || owner[i] == Int16(li) ? Int16(li) : -2 }
+                } }
+                p += 1
+            }
+        }
+        var out: [Spot] = []
+        for li in loops {
+            let Lc = tr.loops[li].Lc
+            // a car along every half minute or so, or nobody would wait for one
+            let cars = tr.agents.filter { $0.car && !$0.gone && $0.loop == li }
+            guard let v = cars.first?.v, Lc / v / Double(cars.count) < 30 else { continue }
+            var q = 0.0
+            while q < Lc {
+                defer { q += 3 }
+                let o = tr.pose(li, q), c = P2(o.x - o.uy * Happenings.KERB, o.y + o.ux * Happenings.KERB)
+                if c.x < 14 || c.y < 14 || c.x > Double(W) - 14 || c.y > Double(H) - 14 { continue }
+                if !tr.zoneFree(li, q - 26, q + 16) { continue }
+                // a straight stretch of road to pull in and out along
+                let a = tr.pose(li, q - 22), b = tr.pose(li, q + 12)
+                if a.ux * b.ux + a.uy * b.uy < 0.94 { continue }
+                // the car's place: on the road's edge, the pavement or the verge, nothing else there, no other lane
+                var good = true
+                for uu in stride(from: -4.0, through: 4.0, by: 1) where good { for v in stride(from: 3.0, through: 6.0, by: 1) {
+                    let i = cell(P2(o.x + o.ux * uu - o.uy * v, o.y + o.uy * uu + o.ux * v)), t = s.T[i]
+                    if !(t == 3 || t == 4 || t == 5 || t == 6) || s.over[i] != 0 || ((t == 3 || t == 4) && (s.occ[i] != 0 || s.sub[i] == 3))
+                        || owner[i] == -2 || (owner[i] >= 0 && owner[i] != Int16(li)) || strollNear[i] != 0 { good = false; break }
+                } }
+                if good { out.append(Spot(li: li, q: q, c: c, u: P2(o.ux, o.uy))) }
+            }
+        }
+        return out
+    }
+
+    /// the way in (A: along the lane, easing over to the kerb and slowing to a stop) and out (D: easing back out)
+    func carRoutes(_ sp: Spot) -> (A: PathLine, D: PathLine) {
+        let tr = s.traffic!
+        func at(_ p: Double, _ off: Double) -> P2 { let o = tr.pose(sp.li, p); return P2(o.x - o.uy * off, o.y + o.ux * off) }
+        let K = Happenings.KERB, sm = LiveMath.smooth
+        let a = stride(from: sp.q - 22, through: sp.q, by: 1).map { at($0, K * sm(sp.q - 18, sp.q - 10, $0)) }
+        let d = stride(from: sp.q, through: sp.q + 12, by: 1).map { at($0, K * (1 - sm(sp.q + 2, sp.q + 10, $0))) }
+        return (PathLine(pts: a, cum: s.cumulative(a), L: s.cumulative(a).last!), PathLine(pts: d, cum: s.cumulative(d), L: s.cumulative(d).last!))
+    }
+    /// where the people get in and out, on the kerb side
+    func door(_ sp: Spot) -> P2 { sp.c + P2(-sp.u.y, sp.u.x) * 4.5 }
+
+    /// A place at the kerb near the towel, clear of the cars already parked there (and those pulling in or out),
+    /// with a way from it to the towel that crosses no road (on a busy one there may never be a gap).
+    func pickSpot(near k: Int, rect: Rect, goal: Int) -> (Int, [Int])? {
+        let taken = parked.map { spots[$0.spot] } + outings.compactMap { $0.spotIndex >= 0 ? spots[$0.spotIndex] : nil }
+        var doors = [Int32](repeating: -1, count: s.N), any = false
+        for (i, sp) in spots.enumerated() {
+            let Lc = s.traffic!.loops[sp.li].Lc
+            if taken.contains(where: { o in
+                if o.li != sp.li { return Num.hypot(o.c.x - sp.c.x, o.c.y - sp.c.y) < 10 }
+                let d = Num.modP(o.q - sp.q, Lc)
+                return min(d, Lc - d) < 34
+            }) { continue }
+            let d = cell(door(sp))
+            if walkCost(d, nil) != nil { doors[d] = Int32(i); any = true }
+        }
+        guard any, let w = route(from: [goal], cost: { self.walkCost($0, rect, roads: false) }, goal: { doors[$0] >= 0 }, limit: 500) else { return nil }
+        return (Int(doors[w[w.count - 1]]), w.reversed())
+    }
+
+    // MARK: - drawing
+
+    /// a car from above, at (x, y) facing (ux, uy), as the traffic draws them
+    static func car(_ x: Double, _ y: Double, _ ux: Double, _ uy: Double, _ col: RGB, _ amt: Double, _ plot: (Double, Double, RGB, Double) -> Void) {
+        var uu = -3.0
+        while uu <= 3 { plot(x + ux * uu + 1, y + uy * uu + 1, Colour.SHADOW, 0.25 * amt / 0.4); uu += 0.5 }
+        uu = -3
+        while uu <= 3 {
+            var v = -1.2
+            while v <= 1.2 {
+                var c = col
+                if uu > 0.8 && uu < 1.9 { c = RGB(44, 54, 68) } else if uu < -1.7 && uu > -2.6 { c = RGB(58, 68, 82) } else if abs(v) < 0.4 && uu > -1.7 && uu <= 0.8 { c = Colour.mix(col, Colour.WHITE, 0.14) }
+                plot(x + ux * uu - uy * v, y + uy * uu + ux * v, c, 1)
+                v += 0.6
+            }
+            uu += 0.5
+        }
+    }
+}
+
+/// Where along a path someone is, and which way it runs there.
+func pathAt(_ pl: PathLine, _ s0: Double) -> (p: P2, d: P2) {
+    let s = Colour.clamp(s0, 0, pl.L)
+    var k = 1
+    while k < pl.cum.count - 1 && pl.cum[k] < s { k += 1 }
+    let a = pl.pts[k - 1], b = pl.pts[min(k, pl.pts.count - 1)], sl = max(1e-9, pl.cum[min(k, pl.cum.count - 1)] - pl.cum[k - 1])
+    return (a + (b - a) * ((s - pl.cum[k - 1]) / sl), (b - a) / sl)
+}
+/// a car's place and heading along a path (the heading eased over a few pixels, so it turns rather than snaps)
+func carAt(_ pl: PathLine, _ s: Double) -> (x: Double, y: Double, ux: Double, uy: Double) {
+    let p = pathAt(pl, s).p, a = pathAt(pl, s - 2).p, b = pathAt(pl, s + 2).p
+    var d = b - a
+    let L = (d.x * d.x + d.y * d.y).squareRoot()
+    d = L > 1e-6 ? d / L : pathAt(pl, s).d
+    return (p.x, p.y, d.x, d.y)
+}
+
+/// Some people coming to the beach, or going home: a little story the director starts and steps along.
+final class Outing {
+    unowned let h: Happenings
+    let k: Int, tw: Towel, arriving: Bool
+    let party: [Beachgoer]
+    /// the first of the party is lying on the towel (or will be, once it's out)
+    var lying = false
+
+    enum Phase { case waitCar, drive, walk, unroll, swim, emerge, rollUp, walkOut, getIn, driveOut, done }
+    private(set) var phase: Phase = .walk
+    private var since = 0.0
+
+    /// someone walking a way: hidden before its start (still in the car, or not yet on screen) if `hideBefore`,
+    /// and after its end (in the car, or gone) if `hideAfter`; fading in or out over its stretch in the sea
+    struct Leg { var who: Int; var pl: PathLine; var s: Double; var v: Double; var seaEnd = 0.0, seaStart = 0.0; var hideBefore = false, hideAfter = false; var waited = 0.0, moved = false
+        /// seen the road clear, and going across it
+        var crossing = false; var follows = -1 }
+    private var legs: [Leg] = []
+    /// the ways to come by: into the sea from each one's place on the towel, or back to the car, or off the edge
+    private var seaWays: [Int: PathLine] = [:]
+    private var way: PathLine? = nil
+    /// how many of the towel's rows are out, while it's being rolled out or up
+    private var rows = 0.0
+
+    // the car: which place at the kerb, which of the traffic's cars, its ways in (A) and out (D), and where it is
+    private(set) var spotIndex = -1
+    private var agent = -1, carC = RGB(), carV = 6.0
+    private var A: PathLine? = nil, D: PathLine? = nil
+    private(set) var car: (x: Double, y: Double, ux: Double, uy: Double)? = nil
+    private var cs = 0.0
+    var byCar: Bool { spotIndex >= 0 }
+
+    private var top: P2 { P2(tw.x + 2, tw.y + 1) }
+    private var bottom: P2 { P2(tw.x + 2, tw.y + 9) }
+    private var rect: Rect { Rect(x: tw.x, y: tw.y, w: 5, h: 11) }
+    private var rollEnd: P2 { P2(tw.x + 2, tw.y + 1 + max(0, (rows - 2).rounded(.down))) }
+
+    private init(_ h: Happenings, _ k: Int, arriving: Bool) {
+        self.h = h; self.k = k; self.arriving = arriving
+        tw = h.s.towelsLive[k]
+        // whoever lies on the towel looks as the towel's sunbather does; someone may have come with them
+        func of<T>(_ a: [T], _ u: Double) -> T { a[min(a.count - 1, Int((u * Double(a.count)).rounded(.down)))] }
+        let sd = h.s.sd, K = Double(k)
+        var p = [Beachgoer(hair: of(HAIR, tw.r[3]), skin: of(SKIN, tw.r[1]), shirt: of(CLOTH, tw.r[2]))]
+        if Noise.hash2(K, 1, sd + 300) < 0.6 {
+            p.append(Beachgoer(hair: of(HAIR, Noise.hash2(K, 2, sd + 300)), skin: of(SKIN, Noise.hash2(K, 3, sd + 300)), shirt: of(CLOTH, Noise.hash2(K, 4, sd + 300))))
+        }
+        party = p
+    }
+
+    /// where each of the party stands on the towel: one at the head, one at the foot (on their own, at the foot
+    /// as they arrive, so they roll it out ahead of them, and at the head as they leave)
+    private func spot(_ w: Int) -> P2 { (w == 1 || (arriving && party.count == 1)) ? bottom : top }
+    /// those who swim: everyone but whoever's sunbathing
+    private var swimmers: [Int] { party.indices.filter { !($0 == 0 && lying) } }
+
+    /// legs along one way for the whole party, a few steps apart
+    private func walkers(_ pl: PathLine, hideBefore: Bool, hideAfter: Bool) -> [Leg] {
+        party.indices.map { w in Leg(who: w, pl: pl, s: -Double(w) * 5 - (hideBefore ? 0.01 : 0), v: h.range(2.8, 3.5), hideBefore: hideBefore, hideAfter: hideAfter, follows: w - 1) }
+    }
+
+    /// everywhere it'll go, for keeping out of other happenings' way
+    func footprint() -> [P2] {
+        var out = [P2(tw.x + 2, tw.y + 1), P2(tw.x + 2, tw.y + 5), P2(tw.x + 2, tw.y + 9)]
+        if spotIndex >= 0 { let sp = h.spots[spotIndex]; for k in -4...4 { out.append(sp.c + sp.u * Double(k)) } }
+        for pl in [way].compactMap({ $0 }) + Array(seaWays.values) { var s = 0.0; while s < pl.L { out.append(pathAt(pl, s).p); s += 2 } }
+        return out
+    }
+
+    // MARK: coming
+
+    static func arrive(_ h: Happenings, _ k: Int) -> Outing? {
+        let o = Outing(h, k, arriving: true)
+        o.lying = o.tw.r[0] < 0.8
+        for w in o.swimmers {
+            guard let r = h.seaRoute(from: o.spot(w), allow: o.rect) else { return nil }
+            o.seaWays[w] = h.path(r)
+        }
+        // by car where there's a place at the kerb with a way from it to the towel, else on foot from the edge
+        if h.R() < 0.8, let (i, w) = h.pickSpot(near: k, rect: o.rect, goal: h.cell(o.top)) {
+            let r = h.carRoutes(h.spots[i])
+            o.spotIndex = i; o.A = r.A; o.D = r.D
+            o.way = h.path(w.map(h.pt))
+            o.phase = .waitCar
+        } else if let r = h.exitRoute(from: o.top, allow: o.rect) {
+            o.way = h.path(r.reversed())
+            o.phase = .walk
+        } else { return nil }
+        return o
+    }
+
+    /// it's on: the towel is theirs
+    func begin() {
+        h.claimed.insert(k)
+        if arriving { h.mode[k] = 1; if let way { legs = walkers(way, hideBefore: true, hideAfter: false) } }
+        else {
+            h.mode[k] = lying ? 2 : 3
+            for (n, w) in swimmers.enumerated() {
+                if let pl = seaWays[w] { legs.append(Leg(who: w, pl: pl, s: -Double(n) * 3, v: h.range(2.6, 3.3), seaStart: 6, hideBefore: true)) }
+            }
+            if legs.isEmpty { startRollUp() }
+        }
+    }
+
+    /// a car going past the place to pull over, with nobody close behind: it's theirs
+    private func hijack(_ dt: Double) -> Bool {
+        guard let tr = h.s.traffic, spotIndex >= 0 else { return false }
+        let sp = h.spots[spotIndex], Lc = tr.loops[sp.li].Lc, start = sp.q - 22
+        for (i, a) in tr.agents.enumerated() where a.active && a.car && a.loop == sp.li && !h.holds(i) {
+            // (passed it since the last frame: at a few frames a second a fast car covers several pixels)
+            let d = Num.modP(a.p - start, Lc), win = a.v * max(dt, 0.1) + 1
+            guard d < win || d > Lc - 0.3 else { continue }
+            // (it keeps the traffic's pace until it's over at the kerb, so the car behind only needs its usual gap)
+            guard tr.clear(sp.li, a.p, behind: 9, ahead: 0, except: i) else { continue }
+            agent = i; carC = h.s.cars[i].c; carV = a.v; cs = d < win ? d : 0
+            tr.takeOff(i); h.hold(i)
+            return true
+        }
+        return false
+    }
+
+    // MARK: going
+
+    static func leave(_ h: Happenings, _ k: Int) -> Outing? {
+        let o = Outing(h, k, arriving: false)
+        o.lying = o.tw.r[0] < 0.8 && (h.mode[k] == 2 || o.tw.vis < h.now.crowd * 0.85)
+        // whoever's in the sea comes out first, back to their place on the towel
+        for w in o.swimmers {
+            guard let r = h.seaRoute(from: o.spot(w), allow: o.rect) else { return nil }
+            o.seaWays[w] = h.path(r.reversed())
+        }
+        // then back to the car they came in, or off the edge of the scene
+        if let p = h.parked.first(where: { $0.towel == k }) {
+            let sp = h.spots[p.spot], door = h.cell(h.door(sp))
+            guard let w = h.route(from: [h.cell(o.top)], cost: { h.walkCost($0, o.rect, roads: false) }, goal: { $0 == door })
+                    ?? h.route(from: [h.cell(o.top)], cost: { h.walkCost($0, o.rect) }, goal: { $0 == door }) else { return nil }
+            let r = h.carRoutes(sp)
+            o.spotIndex = p.spot; o.agent = p.agent; o.carC = p.c; o.A = r.A; o.D = r.D
+            o.carV = h.s.traffic?.agents[p.agent].v ?? 6
+            o.way = h.path(w.map(h.pt))
+        } else if let r = h.exitRoute(from: o.top, allow: o.rect) {
+            o.way = h.path(r)
+        } else { return nil }
+        o.phase = .emerge
+        return o
+    }
+
+    private func startRollUp() { h.mode[k] = 1; rows = 11; phase = .rollUp; since = 0 }
+
+    // MARK: stepping
+
+    /// false once it's over
+    func step(_ n: Happenings.Now) -> Bool {
+        since += n.dt
+        switch phase {
+        case .waitCar:
+            if hijack(n.dt) { phase = .drive; since = 0 }
+            else if since > 60 {
+                // no car came by: they walk in instead
+                spotIndex = -1; A = nil; D = nil
+                guard let r = h.exitRoute(from: top, allow: rect) else { return finish(aborted: true) }
+                way = h.path(r.reversed())
+                if h.clashes(self) { return finish(aborted: true) }
+                legs = walkers(way!, hideBefore: true, hideAfter: false)
+                phase = .walk; since = 0
+            }
+        case .drive:
+            // at the traffic's pace while easing over to the kerb, then slowing to a stop
+            guard let A else { return finish(aborted: true) }
+            let v = cs < A.L - 10 ? carV : max(1.2, min(carV, 1.2 + (A.L - cs) * 0.8))
+            cs = min(A.L, cs + v * n.dt)
+            car = carAt(A, cs)
+            if cs >= A.L, let c = car {
+                h.park(Happenings.Parked(spot: spotIndex, agent: agent, c: carC, x: c.x, y: c.y, ux: c.ux, uy: c.uy, towel: k))
+                car = nil; phase = .walk; since = 0
+            }
+        case .walk:
+            // a moment to get out of the car
+            if byCar && since < 1.2 { break }
+            if moveLegs(n) { rows = 0; phase = .unroll; since = 0 }
+        case .unroll:
+            rows = min(11, rows + n.dt * 4.5)
+            if rows >= 11 {
+                h.mode[k] = 2
+                legs = swimmers.enumerated().compactMap { n, w in
+                    seaWays[w].map { Leg(who: w, pl: $0, s: -Double(n) * 1.5, v: h.range(2.8, 3.4), seaEnd: 6, hideAfter: true) }
+                }
+                phase = .swim; since = 0
+            }
+        case .swim:
+            if moveLegs(n) { return finish() }
+        case .emerge:
+            if moveLegs(n) { startRollUp() }
+        case .rollUp:
+            rows = max(0, rows - n.dt * 4.5)
+            if rows <= 0, let way { legs = walkers(way, hideBefore: false, hideAfter: true); phase = .walkOut; since = 0 }
+        case .walkOut:
+            if moveLegs(n) {
+                if !byCar { return finish() }
+                if let p = h.unpark(k) { car = (p.x, p.y, p.ux, p.uy) }
+                cs = 0; phase = .getIn; since = 0
+            }
+        case .getIn:
+            // doors shut, then out into the traffic once there's room on the road behind
+            guard let tr = h.s.traffic, spotIndex >= 0 else { return finish(aborted: true) }
+            let sp = h.spots[spotIndex]
+            if since > 1.5 && tr.clear(sp.li, sp.q + 12, behind: carV * 1.6 + 10, ahead: 10, except: agent) { phase = .driveOut; since = 0 }
+        case .driveOut:
+            guard let D, let tr = h.s.traffic else { return finish(aborted: true) }
+            let sp = h.spots[spotIndex]
+            cs = min(D.L, cs + min(carV, 2 + since * 9) * n.dt)
+            car = carAt(D, cs)
+            if cs >= D.L {
+                // back into the traffic as it was
+                tr.putOn(agent, at: sp.q + 12)
+                h.release(agent)
+                car = nil
+                return finish()
+            }
+        case .done:
+            return false
+        }
+        return phase != .done
+    }
+
+    private func finish(aborted: Bool = false) -> Bool {
+        if aborted && arriving { h.mode[k] = 0 }
+        else { h.mode[k] = arriving ? 2 : 1 }
+        if aborted && agent >= 0 && h.holds(agent) && !h.parked.contains(where: { $0.agent == agent }) { h.release(agent) }
+        h.claimed.remove(k)
+        Happenings.trace?(String(format: "%6.1f %@ towel %d %@", h.now.t, arriving ? "arrived" : "left", k, aborted ? "(gave up)" : "done"))
+        phase = .done
+        return false
+    }
+
+    /// Everyone walks on along their way, waiting for whatever's in it (and hurrying across roads and
+    /// paths). True once they've all got there.
+    private func moveLegs(_ n: Happenings.Now) -> Bool {
+        for j in legs.indices {
+            legs[j].moved = false
+            let L = legs[j]
+            if L.s >= L.pl.L { continue }
+            let cur = pathAt(L.pl, max(0, L.s)).p
+            let fast = h.crossing(cur), next = pathAt(L.pl, max(0, L.s) + 2.5).p
+            var step = L.v * n.dt * (fast ? 1.7 : 1)
+            // one behind another along the same way never passes them
+            if L.follows >= 0 && legs[L.follows].s < legs[L.follows].pl.L { step = min(step, max(0, legs[L.follows].s - 4 - L.s)) }
+            if !h.isRoad(cur) && !h.isRoad(next) { legs[j].crossing = false }
+            if L.s + step >= 0 {
+                // a road: only once there's time to get all the way across it (at a walk, to be sure)
+                if h.isRoad(next) && !L.crossing {
+                    if !h.roadClear(L.pl, from: max(0, L.s), speed: L.v) { legs[j].waited += n.dt; continue }
+                    legs[j].crossing = true
+                }
+            }
+            if L.s + step >= 0 && L.waited < 30 {
+                let ahead = [2.5, 5, 7.5].map { pathAt(L.pl, max(0, L.s) + $0).p }
+                if h.busy(cur, ahead, me: self, leg: j) { legs[j].waited += n.dt; continue }
+            }
+            legs[j].s = min(L.pl.L, L.s + step); legs[j].moved = true
+        }
+        return legs.allSatisfy { $0.s >= $0.pl.L }
+    }
+
+    func arrived(_ j: Int) -> Bool { legs[j].s >= legs[j].pl.L }
+
+    // MARK: drawing
+
+    struct Figure { var p: P2; var who: Int; var leg: Int; var moving: Bool; var alpha: Double; var carry: RGB? }
+
+    /// everyone of the party who can be seen, and where
+    func figures() -> [Figure] {
+        var out: [Figure] = []
+        switch phase {
+        case .walk, .swim, .emerge, .walkOut:
+            for (j, L) in legs.enumerated() {
+                if L.s < 0 && L.hideBefore { continue }
+                if L.s >= L.pl.L && L.hideAfter { continue }
+                var a = 1.0
+                if L.seaEnd > 0 { a = min(a, (L.pl.L - L.s) / L.seaEnd) }
+                if L.seaStart > 0 { a = min(a, max(0, L.s) / L.seaStart) }
+                // carrying the towel rolled up, and a cool box
+                let carry: RGB? = phase == .walk || phase == .walkOut ? (L.who == 0 ? tw.fab[0] : RGB(52, 128, 196)) : nil
+                out.append(Figure(p: pathAt(L.pl, max(0, L.s)).p, who: L.who, leg: j, moving: L.moved, alpha: Colour.clamp(a, 0, 1), carry: carry))
+            }
+        case .unroll, .rollUp:
+            for w in party.indices {
+                let p = (w == 1 || (arriving && party.count == 1)) ? rollEnd : top
+                out.append(Figure(p: p, who: w, leg: -1, moving: false, alpha: 1, carry: nil))
+            }
+        default: break
+        }
+        return out
+    }
+
+    func draw(_ t: Double, _ pen: Pens) {
+        pen.own("beachgoers")
+        // the towel, as far as it's rolled out, and the roll
+        if phase == .unroll || phase == .rollUp {
+            let n = Int(rows.rounded(.down))
+            for yy in 0..<min(11, n) { for xx in 0..<5 { pen.towel(tw.x + Double(xx), tw.y + Double(yy), xx % 2 != 0 ? tw.fab[0] : tw.fab[1]) } }
+            if n < 11 { for xx in 0..<5 { pen.towel(tw.x + Double(xx), tw.y + Double(n), Colour.mix(tw.fab[0], Colour.BLACK, 0.3)) } }
+        }
+        for f in figures() {
+            let b = party[f.who], x = f.p.x, y = f.p.y
+            if h.s.T[h.cell(f.p)] == 0 || f.alpha < 1 {
+                // in the sea up to their shoulders
+                pen.plotW(x, y - 1, b.hair, f.alpha); pen.plotW(x, y, b.skin, 0.35 * f.alpha)
+                if f.moving && Num.mod((t * 3 + Double(f.who)).rounded(.down), 2) != 0 { pen.plotW(x + 1, y, Colour.WHITE, 0.5 * f.alpha) }
+                continue
+            }
+            let st = f.moving && Num.mod((t * 4 + Double(f.who) * 0.5 + Double(k)).rounded(.down), 2) != 0
+            pen.plot(x, y - 1, b.hair, 1); pen.plot(x - 1, y, b.skin, 1); pen.plot(x, y, b.shirt, 1); pen.plot(x + 1, y, f.carry ?? b.skin, 1)
+            pen.plot(x + (f.moving ? (st ? -0.5 : 0.5) : 0), y + 1, b.skin, 1)
+        }
+        if let c = car { pen.own("car"); Happenings.car(c.x, c.y, c.ux, c.uy, carC, h.now.amt, pen.plot) }
+    }
+}
