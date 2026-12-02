@@ -31,8 +31,9 @@ extension Scene {
                 let x = Num.round(range(Wd * 0.06, Wd * 0.94)), xi = Int(Colour.clamp(x, 0, Wd - 1))
                 if Double(sandEnd[xi]) - Double(shore[xi]) < 8 { continue }
                 let y = Num.round(Double(shore[xi]) + range(2, 7))
-                if !freeRect(x - 4, y - 4, 9, 9, [1], 0) { continue }
-                mark(x - 5, y - 5, 11, 12)
+                // the turtle and the people watching it (to its right), clear of everything else
+                if !freeRect(x - 5, y - 5, 16, 12, [1], 0) { continue }
+                mark(x - 5, y - 5, 16, 12)
                 let ang = -Double.pi / 2 + range(-0.7, 0.7), ph = R() * 6.28
                 var fans: (RGB, RGB, RGB, RGB, RGB, Double)? = nil
                 if R() < 0.7 { let a = pick(CLOTH), b = pick(SKIN), c = pick(HAIR), d = pick(CLOTH), e = pick(SKIN), f = R(); fans = (a, b, c, d, e, f) }
@@ -62,10 +63,15 @@ extension Scene {
         for (key, ty) in [("longtailsBeached", "longtail"), ("pangasBeached", "panga")] {
             let n = cnt(Pr[key].num ?? 0)
             for _ in 0..<n {
-                let x = Num.round(range(Wd * 0.08, Wd * 0.92)), y = Num.round(shoreAt(x) + 2)
-                if !freeRect(x - 3, y - 4, 7, 14, [1, 0], 0) { _ = R(); continue }
-                mark(x - 3, y - 4, 7, 14)
-                let b = Boat(type: ty, x: x, y: y + 2, ang: -Double.pi / 2 + range(-0.25, 0.25))
+                let x = Num.round(range(Wd * 0.08, Wd * 0.92)), y = Num.round(shoreAt(x) + 2), ang = -Double.pi / 2 + range(-0.25, 0.25)
+                // the whole boat, stern to motor, clear of everything else on the sand
+                let cells = boatCells(ty, x, y + 2, ang)
+                if !cells.allSatisfy({ c in
+                    let i = c.1 * W + c.0
+                    return c.0 >= 0 && c.1 >= 0 && c.0 < W && c.1 < H && occ[i] == 0 && (T[i] == 0 || T[i] == 1)
+                }) { continue }
+                for c in cells { occ[c.1 * W + c.0] = 1 }
+                let b = Boat(type: ty, x: x, y: y + 2, ang: ang)
                 b.anchored = true; b.beached = true; b.ph = R() * 6
                 boats.append(b)
             }
@@ -276,11 +282,12 @@ extension Scene {
         }
         // pop-up canopy tents: families camped out for the day, on the sand or the park lawn
         for _ in 0..<cnt(Pr["tents"].num ?? 0) {
-            var spot: P2? = R() < 0.6 ? placeOnSand(9, 9, 12, 2) : nil
+            // the tent, and the family and their cooler round it, clear of everything else
+            var spot: P2? = R() < 0.6 ? placeOnSand(13, 12, 12, 2).map { P2($0.x + 2, $0.y) } : nil
             if spot == nil && site != nil {
                 for _ in 0..<120 {
                     let x = (R() * (Wd - 10)).rounded(.down), y = (R() * (Hd - 10)).rounded(.down)
-                    if sub[Int(y + 4) * W + Int(x) + 4] == 1 && freeRect(x, y, 9, 9, [4], 1) { mark(x, y, 9, 9); spot = P2(x, y); break }
+                    if sub[Int(y + 4) * W + Int(x) + 4] == 1 && freeRect(x - 2, y, 13, 12, [4], 1) { mark(x - 2, y, 13, 12); spot = P2(x, y); break }
                 }
             }
             guard let s = spot else { continue }
@@ -332,6 +339,9 @@ extension Scene {
                         for _ in 0..<flock {
                             let cx = x + range(-4, 4), cy = y + range(-3, 3), ph = R() * 6.28
                             let c = pick([RGB(150, 74, 40), RGB(110, 60, 36), RGB(236, 232, 220), RGB(60, 46, 40)])
+                            // each scratches about its own patch of lawn, clear of the others and of the paths
+                            if !freeRect(cx - 6, cy - 5, 13, 10, [4], 0) { continue }
+                            mark(cx - 6, cy - 5, 13, 10)
                             chickens.append(Chicken(x: cx, y: cy, ph: ph, c: c))
                         }
                         break

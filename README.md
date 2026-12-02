@@ -21,6 +21,7 @@ Pixel Shores draws a seaside from above, one pixel at a time, and keeps it alive
 * **Light** follows your clock and blends smoothly from dawn to night. Sunrise and sunset follow the coast's real latitude and today's date: Cornwall is dark by five in December, and Iceland barely gets dark in June.
 * **People** arrive through the morning, crowd the sand after lunch and drift home at dusk. Surfers paddle out at dawn and late afternoon, and walkers come out early and at sunset.
 * **Boats keep schedules.** Fishing boats run at dawn and again in the afternoon, tour boats and seaplanes run during the day, and trawlers work through the night with their lights on.
+* **Nothing passes through anything.** Boats steer around piers, villas, rocks, moored boats and swimmers; whales, dolphins and turtles keep to their own water; beach walkers step around towels and seals; and on the real beaches, cars and people on the footpaths take turns at junctions and crossings.
 * **The sea moves:** a 12.4-hour tide moves the waterline up and down the beach, and an afternoon sea breeze adds whitecaps.
 * **Each day has its own weather** suited to the coast: morning fog that burns off by eleven, afternoon cloud, passing showers, an afternoon storm, overcast, or clear.
 * **After dark**, windows, lanterns, torches, lighthouse beams, boat lights and bonfires come on, and the Maldives lagoon glows blue where the waves break.
@@ -147,6 +148,7 @@ Weather is drawn before the time-of-day light, so fog turns orange at sunset, an
 
 * **A seed is a place.** The shoreline, rocks, villages, trees, props, boats and wildlife all come from one seeded random sequence, kept separate from the light and weather, so a place looks the same at every hour and in every weather. The generator keeps to exact arithmetic (`Engine/Numbers.swift`), so a seed gives the same place on every Mac.
 * **Sharp pixels at any size.** Art is drawn on a grid of screen ÷ pixel-size pixels and enlarged by a whole number, centred. Rocks, water depth and surf grow with the canvas, while people and boats keep their pixel size, so a bigger screen shows more coast rather than bigger blocks.
+* **Everything has its own space.** Whatever stays put or wanders a little (a moored boat, a swimmer, a turtle, a seal) gets a spot where everything it can reach is clear. Whatever crosses the whole scene (a boat under way, a whale and her calf, a dolphin pod, a beach walker) gets a course of its own, worked out once for the place, that swings out around everything already there and every course before it, so courses never cross, whatever the speeds (`Engine/SceneSpace.swift`). Cars and strollers move on the real roads and footpaths, and only one at a time goes through any place where two of them could touch (`Engine/SceneTraffic.swift`).
 * **Five lit scenes, blended.** Each time of day (morning, midday, golden hour, sunset, night) has its own lit ground, with shadows that point the right way. As the hours pass the wallpaper blends between them, and builds the next one in the background before it's needed.
 
 To see a place without running the app, `tools/snapshot/run.sh` renders a frame of any coast with the app's own engine:
@@ -157,6 +159,13 @@ tools/snapshot/run.sh --coast cornwall --seed 12 --weather storm --hour 15 --sca
 ```
 
 Three whole days, as video, are in `docs/timelapse/`.
+
+`tools/physics/run.sh` checks that nothing solid ever passes through anything else: it builds every coast, runs ten minutes of each while the beach fills and empties, and reports any pixel where two things were drawn over each other (or one over a pier, the land, or something on the sand), and anyone stuck in traffic:
+
+```sh
+tools/physics/run.sh                                            # every coast, seeds 1–3
+tools/physics/run.sh --coasts waikiki,maui --seeds 1-8 --size 432x280
+```
 
 ## Repository
 
@@ -169,4 +178,5 @@ Three whole days, as video, are in `docs/timelapse/`.
 | `tools/beaches.json`, `tools/fetch_osm.py`, `tools/build_sites.py` | the real beaches' OpenStreetMap data (uv scripts) |
 | `bin/` | [Hermit](https://cashapp.github.io/hermit/): the repo's pinned tools (uv) |
 | `tools/snapshot/` | renders a frame of a coast to a PNG |
+| `tools/physics/` | checks that nothing passes through anything else |
 | `docs/` | the images and videos in this README |

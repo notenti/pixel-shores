@@ -89,6 +89,12 @@ extension Scene {
         let foam = colFoam
         for l in gp.layers { l.clear() }
         func u(_ k: GU, _ v: Double) { U[k.rawValue] = Float(v) }
+        // for tests: who's drawing now, and what they mustn't be drawn over (1: anything on the water, a structure
+        // or land; 2: anything on the sand, something put down there or anything but sand)
+        let ov = overlaps
+        ov?.begin(t)
+        var who = -1, whoMode = 0
+        func own(_ name: @autoclosure () -> String, _ mode: Int = 1) { who = ov?.new(name()) ?? -1; whoMode = mode }
 
         // people on towels, by how busy the beach is
         for tw in towelsLive where !(tw.vis > live.crowd) {
@@ -100,16 +106,35 @@ extension Scene {
             }
         }
         var LAY = gp.under
+        func note(_ i: Int, _ c: RGB) {
+            guard let ov, who >= 0, c != foam, c != SHADOW else { return }
+            if whoMode == 1 && over[i] != 0 { ov.note(ov.names[who], "structure", i) }
+            else if whoMode == 1 && T[i] != 0 { ov.note(ov.names[who], "land", i) }
+            else if whoMode == 2 && (T[i] != 1 || occ[i] != 0) { ov.note(ov.names[who], T[i] != 1 ? "off the sand" : "something on the sand", i) }
+            ov.touch(i, who)
+        }
         func plot(_ x0: Double, _ y0: Double, _ c: RGB, _ a: Double = 1) {
             let x = Num.round(x0), y = Num.round(y0)
             if x < 0 || y < 0 || x >= Wd || y >= Hd { return }
-            LAY.put(Int(y) * W + Int(x), c, a)
+            let i = Int(y) * W + Int(x)
+            if ov != nil { note(i, c) }
+            LAY.put(i, c, a)
         }
+        // on the water: never over the land or a pier, a boardwalk or a villa (they stand above it)
         func plotW(_ x0: Double, _ y0: Double, _ c: RGB, _ a: Double = 1) {
             let x = Num.round(x0), y = Num.round(y0)
             if x < 0 || y < 0 || x >= Wd || y >= Hd { return }
             let i = Int(y) * W + Int(x)
-            if T[i] != 0 { return }
+            if ov != nil { note(i, c) }
+            if T[i] != 0 || over[i] != 0 { return }
+            LAY.put(i, c, a)
+        }
+        // foam and spray: only on open water, never over anyone already drawn there
+        func plotF(_ x0: Double, _ y0: Double, _ c: RGB, _ a: Double = 1) {
+            let x = Num.round(x0), y = Num.round(y0)
+            if x < 0 || y < 0 || x >= Wd || y >= Hd { return }
+            let i = Int(y) * W + Int(x)
+            if T[i] != 0 || over[i] != 0 || LAY.buf[i] != 0 { return }
             LAY.put(i, c, a)
         }
 
@@ -132,6 +157,7 @@ extension Scene {
         // --- underwater life ---
         for cr in critters {
             let th = cr.ph + t * cr.w
+            own(cr.kind == "school" ? "fish" : cr.kind)
             if cr.kind == "school" {
                 for k in 0..<cr.n {
                     let a = th * 1.5 + Double(k) * 2.399, rr = cr.r * (0.4 + 0.6 * Num.mod(Double(k) * 0.618, 1))
@@ -190,7 +216,9 @@ extension Scene {
             if cyc < 0.3 { alpha = 1; if cyc > 0.04 && cyc < 0.2 { spout = (cyc - 0.04) / 0.16 } }
             else if cyc < 0.4 { alpha = 1 - (cyc - 0.3) / 0.1 * 0.6 }
             else if cyc < 0.52 { alpha = 0.22; fluke = K.fluke }
-            let x = wrapX(w.x0 + w.vx * t), cy = shoreAt(x) - w.d + sin(t * 0.2 + w.ph) * 2
+            // the group keeps its formation along its course, rising and falling together
+            own("whale:\(w.kind)")
+            let gx = wrapX(w.x0 + w.vx * t), x = gx + w.ox, cy = courses[w.course].at(gx) + w.oy + sin(t * 0.2 + w.bob) * 2
             let dir: Double = w.vx > 0 ? 1 : -1, L = K.L * w.size, Wdh = K.B * w.size
             var yy = (cy - Wdh).rounded(.down)
             while yy <= cy + Wdh {
@@ -279,6 +307,7 @@ extension Scene {
         LAY = gp.mid
         if let op = oceanPool {
             for sw in poolSwimmers {
+                own("pool swimmer", 0)
                 let run = op.w - 6, pp = Num.mod(t * sw.speed + sw.ph, 2 * run), xx = op.x + 3 + (pp < run ? pp : 2 * run - pp), yy = op.y + 1 + Double(sw.lane) * 3 + 1
                 plot(xx, yy, sw.cap); plot(xx + (pp < run ? -1 : 1), yy, SKIN[1])
                 if Num.mod((t * 4).rounded(.down), 2) != 0 { plot(xx + (pp < run ? -2 : 2), yy, WHITE, 0.8) }
@@ -286,11 +315,11 @@ extension Scene {
         }
         // --- dolphins ---
         if let pod = dolphinPod {
-            let cx = wrapX(pod.x0 + pod.vx * t), dir = sgn(pod.vx)
+            let cx = wrapX(pod.x0 + pod.vx * t), dir = sgn(pod.vx), cy = courses[pod.course].at(cx)
             for k in 0..<pod.n {
-                let ox = (Noise.hash2(Double(k), 1, sd) - 0.5) * 22, oy = (Noise.hash2(Double(k), 2, sd) - 0.5) * 10
+                own("dolphin")
                 let cyc = Num.mod(t * 0.9 + Double(k) * 0.37 + pod.ph, 1.6) / 1.6
-                let x = cx + ox, y = shoreAt(x) - pod.d + oy
+                let x = cx + pod.offs[k].x, y = cy + pod.offs[k].y
                 if cyc < 0.35 {
                     var uu = -2.5
                     while uu <= 2.5 { plotW(x + uu * dir, y, RGB(92, 108, 122)); uu += 0.5 }
@@ -300,6 +329,7 @@ extension Scene {
         }
         // --- pinnipeds ---
         for m in monks {
+            own("monk seal", 0)
             let lift: Double = sin(t * 0.4) > 0.9 ? -1 : 0
             for uu in -5...5 {
                 let w = abs(uu) < 3 ? 1.5 : abs(uu) < 5 ? 1 : 0
@@ -310,6 +340,7 @@ extension Scene {
             plot(m.x - 1, m.y + 2, RGB(90, 90, 96)); plot(m.x + 2, m.y - 2, RGB(90, 90, 96))
         }
         for pn in pinnipeds {
+            own(pn.kind, pn.on == "water" ? 1 : pn.on == "sand" ? 2 : 0)
             let c = pn.kind == "seal" ? RGB(118, 110, 100) : RGB(96, 70, 48), hi = pn.kind == "seal" ? RGB(160, 152, 140) : RGB(140, 104, 72)
             if pn.on == "water" {
                 let x = pn.x + sin(t * 0.3 + pn.ph) * 4, y = pn.y + cos(t * 0.4 + pn.ph) * 2
@@ -324,13 +355,15 @@ extension Scene {
         let crowdV = live.crowd
         func visible(_ v: Double) -> Bool { v < crowdV }
         for sn in snorkelers where visible(sn.vis) {
-            let x = sn.x + sin(t * 0.15 + sn.ph) * 4 + t * sn.drift * 0.05, y = sn.y + cos(t * 0.12 + sn.ph) * 2, kick: Double = sin(t * 6 + sn.ph) > 0 ? 1 : 0
+            own("snorkeler")
+            let x = sn.x + sin(t * 0.15 + sn.ph) * 4 + sin(t * 0.011 + sn.ph) * sn.drift * 8, y = sn.y + cos(t * 0.12 + sn.ph) * 2, kick: Double = sin(t * 6 + sn.ph) > 0 ? 1 : 0
             plotW(x, y + 1, sn.suit, 0.75); plotW(x, y + 2, sn.suit, 0.75); plotW(x - 1, y + 1, sn.skin, 0.6); plotW(x + 1, y + 1, sn.skin, 0.6)
             plotW(x - kick, y + 3, sn.skin, 0.6); plotW(x + 1 - kick, y + 3, sn.skin, 0.6); plotW(x - kick, y + 4, RGB(20, 22, 30), 0.8); plotW(x + 1 - kick, y + 4, RGB(20, 22, 30), 0.8)
             plotW(x, y, RGB(52, 120, 200)); plotW(x + 1, y - 1, RGB(250, 210, 40))
             if sin(t * 6 + sn.ph) > 0.7 { plotW(x, y + 5, foam, 0.7) }
         }
         for sw in swimmers where visible(sw.vis) {
+            own("swimmer")
             let x = sw.x + sin(t * 0.3 + sw.ph) * 3, y = sw.y + sin(t * 0.9 + sw.ph) * 1.2
             if let bd = sw.board {
                 for yy in 0..<4 { for xx in 0..<3 { plotW(x - 1 + Double(xx), y + Double(yy), bd) } }
@@ -341,19 +374,21 @@ extension Scene {
             if sw.board == nil { plotW(x + (fr ? -1 : 1), y - 1, sw.skin); plotW(x + (fr ? -2 : 2), y - 1, foam, 0.8) }
         }
         for sf in surfers where !(sf.vis > live.surfers) {
+            own("surfer")
             if sf.ride {
                 let x = wrapX(sf.x0 + sf.speed * (t + sf.ph))
                 let xi = Int(Colour.clamp(Num.round(x), 0, Wd - 1))
                 let pos0 = t * waveV + Double(breakN[xi]) * 6
                 var dc = Num.modP(-pos0, waveP)
                 while dc < surfZone * 0.45 { dc += waveP }
-                if dc > surfZone { continue }
+                // only riding where the wave runs clear (not into a pier or the rocks), and short of the line-up
+                if dc > surfZone - 7 || !rideOK[xi] { continue }
                 let y = Double(shore[xi]) - dc + 0.5, dir = sgn(sf.speed)
                 for uu in -3...3 { plotW(x + Double(uu) * dir, y, uu == 3 ? Colour.mix(sf.board, WHITE, 0.4) : sf.board) }
                 plotW(x, y - 1, sf.suit); plotW(x + dir, y - 1, sf.skin); plotW(x - dir, y - 1, sf.skin); plotW(x, y - 2, sf.hair)
                 for k in 1..<6 { plotW(x - Double(3 + k) * dir, y + (Noise.hash2(Double(k), (t * 10).rounded(.down), 2) - 0.5) * 2, foam, 0.9) }
             } else {
-                let x = sf.x0 + sin(t * 0.2 + sf.ph) * 6, d = surfZone + 4 + sin(t * 0.13 + sf.ph) * 4, xi = Int(Colour.clamp(Num.round(x), 0, Wd - 1)), y = Double(shore[xi]) - d
+                let x = sf.x0 + sin(t * 0.2 + sf.ph) * 6, d = surfZone + 8 + sin(t * 0.13 + sf.ph) * 4, xi = Int(Colour.clamp(Num.round(x), 0, Wd - 1)), y = Double(shore[xi]) - d
                 for v in 0..<6 { plotW(x, y + Double(v), v == 0 ? Colour.mix(sf.board, WHITE, 0.4) : sf.board) }
                 plotW(x, y + 1, sf.hair); plotW(x, y + 2, sf.suit); plotW(x, y + 3, sf.suit)
                 let arm = Num.mod((t * 3 + sf.ph).rounded(.down), 2) != 0
@@ -361,6 +396,7 @@ extension Scene {
             }
         }
         for pg in penguins where pg.swim {
+            own("penguin")
             let x = pg.x + sin(t * 0.6 + pg.ph) * 10, y = pg.y + cos(t * 0.5 + pg.ph) * 3
             plotW(x, y, RGB(20, 22, 28)); plotW(x + 1, y, RGB(230, 230, 226)); plotW(x - 1, y, foam, 0.6); plotW(x - 2, y, foam, 0.4)
         }
@@ -392,14 +428,14 @@ extension Scene {
                 while k < len {
                     if Noise.hash2(Num.round(k * 3), (t * 6).rounded(.down), sg + 7) < 0.55 {
                         let uu = -L / 2 - k, v = sg * (1.5 + k * spread)
-                        plotW(x + uu * ca - v * sa, y + uu * sa + v * ca, foam, 0.8 * (1 - k / len))
+                        plotF(x + uu * ca - v * sa, y + uu * sa + v * ca, foam, 0.8 * (1 - k / len))
                     }
                     k += 0.7
                 }
             }
             for k in 0..<8 {
                 let uu = -L / 2 - Noise.hash2(Double(k), (t * 8).rounded(.down), 5) * 6, v = (Noise.hash2((t * 8).rounded(.down), Double(k), 6) - 0.5) * 2
-                plotW(x + uu * ca - v * sa, y + uu * sa + v * ca, foam, 0.7)
+                plotF(x + uu * ca - v * sa, y + uu * sa + v * ca, foam, 0.7)
             }
         }
         var navLights: [(Double, Double, String)] = []
@@ -415,14 +451,15 @@ extension Scene {
             if b.anchored {
                 x = b.x; y = b.y + (b.beached ? 0 : sin(t * 1.2 + b.ph) * 0.3)
                 if !b.beached { ang = b.ang + sin(t * 0.3 + b.ph) * 0.05 }
-            } else { x = wrapX(b.x0 + b.vx * t); y = shoreAt(x) - b.d; moving = true }
+            } else { x = wrapX(b.x0 + b.vx * t); y = courses[b.course].at(x); moving = true }
             let ty = b.type, onW = !b.beached
+            own("boat:\(ty)", b.beached ? 0 : 1)
             if moving && ty != "seaplane" {
                 wake(x, y, ang, BOATLEN[ty] ?? 10, ty == "jetski" || ty == "rib" ? 0.4 : 0.28, ty == "yacht" || ty == "ship" ? 34 : ty == "jetski" ? 18 : 22)
             }
             if !moving && !b.beached && Noise.hash2((t * 2).rounded(.down), Double(Num.i32(b.ph * 100)), 1) < 0.3 {
                 let L = BOATLEN[ty] ?? 10
-                plotW(x + cos(ang) * L / 2, y + sin(ang) * L / 2, foam, 0.5)
+                plotF(x + cos(ang) * L / 2, y + sin(ang) * L / 2, foam, 0.5)
             }
             let rad = (BOATLEN[ty] ?? 12) / 2 + 8
             let people = b.people
@@ -485,7 +522,7 @@ extension Scene {
                     return nil
                 }
                 if moving && sin(t * 5) > 0.4 {
-                    for k in 0..<6 { let pu = -L * 0.36 + Double(k) * L * 0.144 - sin(t * 5) * 2; plotW(x + pu * cos(ang) - 2 * sin(ang), y + pu * sin(ang) + 2 * cos(ang), foam, 0.85) }
+                    for k in 0..<6 { let pu = -L * 0.36 + Double(k) * L * 0.144 - sin(t * 5) * 2; plotF(x + pu * cos(ang) - 2 * sin(ang), y + pu * sin(ang) + 2 * cos(ang), foam, 0.85) }
                 }
             case "longtail":
                 let L = 24.0, Bm = 3.6
@@ -501,7 +538,7 @@ extension Scene {
                     if u > -L * 0.25 && u < L * 0.15 { return Num.mod(Num.round(u), 3) == 0 ? Colour.mix(b.c3, BLACK, 0.2) : b.c3 }
                     return abs(v) > hw - 1 ? RGB(120, 82, 50) : RGB(160, 116, 72)
                 }
-                if moving { for k in 0..<6 { plotW(x - (L / 2 + 6 + Double(k)) * cos(ang) + (Noise.hash2(Double(k), (t * 10).rounded(.down), 1) - 0.5) * 2, y - (L / 2 + 6 + Double(k)) * sin(ang), foam, 0.8) } }
+                if moving { for k in 0..<6 { plotF(x - (L / 2 + 6 + Double(k)) * cos(ang) + (Noise.hash2(Double(k), (t * 10).rounded(.down), 1) - 0.5) * 2, y - (L / 2 + 6 + Double(k)) * sin(ang), foam, 0.8) } }
             case "panga":
                 let L = 16.0, Bm = 5.0
                 fn = { u, v in
@@ -552,7 +589,7 @@ extension Scene {
                     if abs(u + 1) < 0.7 { return people[0] }
                     return b.c1
                 }
-                if moving { plotW(x - pside * 3.5 * sin(ang), y + pside * 3.5 * cos(ang), foam, 0.8) }
+                if moving { plotF(x - pside * 3.5 * sin(ang), y + pside * 3.5 * cos(ang), foam, 0.8) }
             case "sup":
                 let L = 12.0, Bm = 2.6
                 let side: Double = Num.mod((t * 0.9 + b.ph).rounded(.down), 2) != 0 ? 1 : -1
@@ -572,7 +609,7 @@ extension Scene {
                 if moving {
                     for k in 0..<14 {
                         let K = Double(k)
-                        plotW(x - (4 + K) * cos(ang) + (Noise.hash2(K, (t * 12).rounded(.down), 3) - 0.5) * K * 0.3, y - (4 + K) * sin(ang) + (Noise.hash2((t * 12).rounded(.down), K, 4) - 0.5) * K * 0.3, foam, 0.9)
+                        plotF(x - (4 + K) * cos(ang) + (Noise.hash2(K, (t * 12).rounded(.down), 3) - 0.5) * K * 0.3, y - (4 + K) * sin(ang) + (Noise.hash2((t * 12).rounded(.down), K, 4) - 0.5) * K * 0.3, foam, 0.9)
                     }
                 }
             case "rib":
@@ -632,7 +669,7 @@ extension Scene {
                     let hw = hullW(u, L, 2, 0.3); if hw < 0 || abs(v) > hw { return nil }
                     return RGB(246, 246, 242)
                 }
-                if moving { for k in 0..<8 { let K = Double(k); plotW(x - (4 + K) * cos(ang) + (Noise.hash2(K, (t * 10).rounded(.down), 5) - 0.5) * 1.5, y - (4 + K) * sin(ang), foam, 0.8) } }
+                if moving { for k in 0..<8 { let K = Double(k); plotF(x - (4 + K) * cos(ang) + (Noise.hash2(K, (t * 10).rounded(.down), 5) - 0.5) * 1.5, y - (4 + K) * sin(ang), foam, 0.8) } }
             case "kitesurf":
                 let L = 5.0
                 fn = { u, v in
@@ -641,8 +678,10 @@ extension Scene {
                     let hw = hullW(u, L, 1.6, 0.3); if hw < 0 || abs(v) > hw { return nil }
                     return b.c2
                 }
-                if moving { for k in 0..<10 { let K = Double(k); plotW(x - (3 + K) * cos(ang) + (Noise.hash2(K, (t * 12).rounded(.down), 6) - 0.5) * K * 0.25, y - (3 + K) * sin(ang), foam, 0.85) } }
-                // the kite flies up-wind and ahead, on two lines
+                if moving { for k in 0..<10 { let K = Double(k); plotF(x - (3 + K) * cos(ang) + (Noise.hash2(K, (t * 12).rounded(.down), 6) - 0.5) * K * 0.25, y - (3 + K) * sin(ang), foam, 0.85) } }
+                // the kite flies up-wind and ahead, on two lines (in the air, over anything)
+                let rider = who
+                who = -1
                 let kx = x + cos(ang) * 10 + sin(t * 0.8 + b.ph) * 3, ky = y - 22 + cos(t * 0.6 + b.ph) * 2
                 for j in 1..<14 { plot(x + (kx - x) * Double(j) / 14, y + (ky - y) * Double(j) / 14, RGB(230, 230, 230), 0.35) }
                 for a in -4...4 {
@@ -650,6 +689,7 @@ extension Scene {
                     plot(kx + Double(a), yy, abs(a) > 2 ? b.c1 : Colour.mix(b.c1, WHITE, 0.3)); plot(kx + Double(a), yy - 1, Colour.mix(b.c1, BLACK, 0.2))
                 }
                 plot(kx + SVd.x * 8, ky + SVd.y * 8 + 22, SHADOW, 0.2)
+                who = rider
             default: break
             }
             guard let f = fn else { continue }
@@ -658,16 +698,15 @@ extension Scene {
         }
 
         // --- land life ---
-        let carVis = Colour.clamp(0.2 + live.crowd, 0.15, 1)
+        let carVis = Colour.clamp(0.2 + live.crowd, 0.15, 1), nCars = cars.count
+        // cars and strollers move on together, taking turns where their ways meet
+        traffic?.step(t) { i in i < nCars ? !(self.cars[i].vis > carVis) : !(self.strollers[i - nCars].vis > live.walkers) }
         for ci in 0..<cars.count {
             carState[ci].on = false
             let car = cars[ci]
-            if car.vis > carVis { continue }
-            let ln = lanes[car.lane], s = Num.modP(car.s0 + car.v * t, ln.L)
-            var k = 1
-            while k < ln.cum.count - 1 && ln.cum[k] < s { k += 1 }
-            let a = ln.pts[k - 1], b2 = ln.pts[k], sl0 = ln.cum[k] - ln.cum[k - 1], sl = sl0 == 0 ? 1 : sl0, f = (s - ln.cum[k - 1]) / sl
-            let x = a.x + (b2.x - a.x) * f, y = a.y + (b2.y - a.y) * f, ux = (b2.x - a.x) / sl, uy = (b2.y - a.y) / sl
+            guard let tr = traffic, tr.agents[ci].active else { continue }
+            own("car", 0)
+            let (x, y, ux, uy) = tr.pose(tr.agents[ci].loop, tr.agents[ci].p)
             if x < -6 || y < -6 || x > Wd + 6 || y > Hd + 6 { continue }
             var uu = -3.0
             while uu <= 3 { plot(x + ux * uu + 1, y + uy * uu + 1, SHADOW, 0.25 * AMT / 0.4); uu += 0.5 }
@@ -684,17 +723,16 @@ extension Scene {
             }
             carState[ci] = (true, x, y, ux, uy)
         }
-        for sp in strollers where !(sp.vis > live.walkers) {
-            let wy = walkways[sp.way], s0 = Num.mod(sp.s0 + sp.v * t, 2 * wy.L), s = s0 < wy.L ? s0 : 2 * wy.L - s0
-            var k = 1
-            while k < wy.cum.count - 1 && wy.cum[k] < s { k += 1 }
-            let a = wy.pts[k - 1], b2 = wy.pts[k], sl0 = wy.cum[k] - wy.cum[k - 1], sl = sl0 == 0 ? 1 : sl0, f = (s - wy.cum[k - 1]) / sl
-            let x = a.x + (b2.x - a.x) * f, y = a.y + (b2.y - a.y) * f
+        for (si, sp) in strollers.enumerated() {
+            guard let tr = traffic, tr.agents[nCars + si].active else { continue }
+            own("stroller", 0)
+            let (x, y, _, _) = tr.pose(tr.agents[nCars + si].loop, tr.agents[nCars + si].p)
             if x < 0 || y < 0 || x >= Wd || y >= Hd { continue }
             let step = Num.mod((t * 4 + sp.s0).rounded(.down), 2) != 0
             plot(x, y - 1, sp.hair); plot(x, y, sp.shirt); plot(x + (step ? -1 : 1), y, sp.skin, 0.8); plot(x, y + 1, sp.skin, step ? 1 : 0.6)
         }
         for tb in baskers {
+            own("basking turtle", 0)
             let ca = cos(tb.ang), sa = sin(tb.ang), breath = sin(t * 0.25 + tb.ph) > 0.92 ? 0.6 : 0
             for yy in -5...5 { for xx in -5...5 {
                 let a = Double(xx) * ca + Double(yy) * sa, b2 = -Double(xx) * sa + Double(yy) * ca, sh = (a / 2.8) * (a / 2.8) + (b2 / 2.2) * (b2 / 2.2)
@@ -711,6 +749,7 @@ extension Scene {
             }
         }
         for cp in camps {
+            own("campers", 0)
             for (k, p) in cp.ppl.enumerated() where visible(p.3) {
                 let px = cp.x + [-2.0, 9, 3][k], py = cp.y + [3.0, 5, 9][k]
                 plot(px, py, p.2); plot(px, py + 1, p.1); plot(px, py + 2, p.0)
@@ -721,6 +760,7 @@ extension Scene {
             }
         }
         for tr in trucks {
+            own("food truck queue", 0)
             for (k, p) in tr.q.enumerated() where visible(p.3) && !night {
                 let px = tr.x + 7, py = tr.y + 4 + Double(k) * 2 + (k > 1 ? 1 : 0)
                 plot(px, py, p.2); plot(px + 1, py, p.1)
@@ -728,13 +768,18 @@ extension Scene {
             if visible(0.4) { plot(tr.x + 8, tr.y + 8, tr.q[0].0); plot(tr.x + 11, tr.y + 12, tr.q[1].1) }
         }
         for ck in chickens where !night {
+            own("chicken", 0)
             let peck: Double = sin(t * 3 + ck.ph) > 0.6 ? 1 : 0, x = ck.x + sin(t * 0.25 + ck.ph) * 3, y = ck.y + cos(t * 0.2 + ck.ph) * 2
             plot(x, y, ck.c); plot(x + 1, y, ck.c); plot(x - 1, y - 1, Colour.mix(ck.c, BLACK, 0.4)); plot(x + 2, y + peck, RGB(214, 40, 36))
         }
         for wk in walkers where !(wk.vis > live.walkers) {
             let x = wrapX(wk.x0 + wk.vx * t), xi = Num.round(x)
             if xi < 0 || xi >= Wd { continue }
-            let y = wk.path ? wk.y : Double(shore[Int(xi)]) + wk.off, yi = Num.round(y)
+            // along the beach on its own course (where there's none, it's somewhere it can't be: not drawn)
+            let y = wk.path ? wk.y : courses[wk.course].at(x)
+            if y.isNaN { continue }
+            let yi = Num.round(y)
+            own("walker", wk.path ? 0 : 2)
             if yi < 0 || yi >= Hd { continue }
             if !wk.path && T[Int(yi) * W + Int(xi)] != 1 { continue }
             let step = Num.mod((t * 4 + wk.x0).rounded(.down), 2) != 0
@@ -745,18 +790,21 @@ extension Scene {
             }
         }
         for cb in crabs {
+            own("crab", 2)
             let x = cb.x + sin(t * 0.8 + cb.ph) * 3, xi = Int(Colour.clamp(Num.round(x), 0, Wd - 1)), y = Double(shore[xi]) + cb.off
             let ri = Int(Num.round(y)) * W + xi
             if ri < 0 || ri >= N || T[ri] != 1 { continue }
             if sin(t * 0.3 + cb.ph) > -0.2 { plot(x, y, cb.c); plot(x + 1, y, cb.c) }
         }
         for pg in penguins where !pg.swim {
+            own("penguin", 2)
             let x = pg.x + sin(t * 0.2 + pg.ph) * 3 * pg.vx, y = pg.y, w = Num.mod((t * 5 + pg.ph).rounded(.down), 2) != 0
             let xi = Int(Colour.clamp(Num.round(x), 0, Wd - 1)), yi = Int(Colour.clamp(Num.round(y), 0, Hd - 1))
             if T[yi * W + xi] == 0 { continue }
             plot(x, y, RGB(20, 22, 28)); plot(x, y + 1, RGB(20, 22, 28)); plot(x + 1, y, RGB(236, 236, 232)); plot(x + (w ? 1 : 0), y + 2, RGB(60, 60, 60))
         }
         for tt in tortoises {
+            own("tortoise", 2)
             let x = tt.x + sin(t * 0.05 + tt.ph) * 6, y = tt.y
             for yy in -2...2 { for xx in -3...3 where Double(xx * xx) / 9 + Double(yy * yy) / 4 <= 1.1 {
                 plot(x + Double(xx), y + Double(yy), (abs(xx) + abs(yy)) % 2 != 0 ? RGB(92, 80, 60) : RGB(120, 104, 78))
@@ -764,6 +812,7 @@ extension Scene {
             plot(x + 4, y, RGB(130, 124, 108))
         }
         if let v = volley {
+            own("volleyball", 0)
             for yy in 0..<12 { plot(v.x + 13, v.y + Double(yy), RGB(240, 240, 236)) }
             plot(v.x + 13, v.y - 1, RGB(80, 80, 80)); plot(v.x + 13, v.y + 12, RGB(80, 80, 80))
             let pos: [(Double, Double)] = [(4, 3), (6, 8), (20, 4), (22, 9)]
@@ -775,10 +824,12 @@ extension Scene {
             plot(bx, by, RGB(250, 250, 240)); plot(bx + 2, by + 6, SHADOW, 0.3)
         }
         for f in flags {
+            own("flag", 0)
             let fl = Num.mod((t * 6).rounded(.down), 2)
             plot(f.x + 1, f.y - 1 + fl * 0, RGB(214, 58, 48)); plot(f.x + 2, f.y - 1, RGB(214, 58, 48)); plot(f.x + 1, f.y, RGB(242, 200, 64)); plot(f.x + 2 + fl, f.y, RGB(242, 200, 64))
         }
 
+        who = -1
         // --- canopy (a fixed layer in the shader); palm crowns from the shader's atlas: just each palm's pose ---
         LAY = gp.top
         for p in 0..<palms.count {
@@ -803,7 +854,9 @@ extension Scene {
         }
         for k in kites where !night {
             let kx = k.x + sin(t * 0.7 + k.ph) * 4, ky = k.y - k.len + cos(t * 0.9 + k.ph) * 2
+            own("kite flyer", 2)
             plot(k.x, k.y, RGB(40, 40, 40)); plot(k.x, k.y + 1, k.c[0])
+            who = -1
             for j in 1..<10 { plot(k.x + (kx - k.x) * Double(j) / 10, k.y + (ky - k.y) * Double(j) / 10, RGB(240, 240, 240), 0.5) }
             plot(kx, ky - 1, k.c[0]); plot(kx - 1, ky, k.c[0]); plot(kx + 1, ky, k.c[1]); plot(kx, ky + 1, k.c[1]); plot(kx, ky, k.c[0])
             for j in 2..<6 { plot(kx + sin(t * 4 + Double(j)) * 1, ky + Double(j), j % 2 != 0 ? k.c[0] : k.c[1]) }

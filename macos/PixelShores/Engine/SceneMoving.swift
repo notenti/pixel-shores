@@ -4,8 +4,11 @@
 import Foundation
 
 struct WhaleKind { var L, B: Double; var c, hi: RGB; var fin: Double; var finC: RGB; var fluke: Bool; var period: (Double, Double); var blow: String; var mottle = false, callus = false, orca = false }
-struct Whale { var K: WhaleKind; var kind: String; var x0, vx, d, size, period, ph: Double; var breacher: Bool; var still: Double; var calf = false }
-struct Pod { var x0, vx, d: Double; var n: Int; var ph: Double }
+/// A whale travels with its group (a mother and calf, an orca pod): ox, oy is its place in the group's formation,
+/// and the group shares one course and one gentle rise and fall (bob).
+struct Whale { var K: WhaleKind; var kind: String; var x0, vx, d, size, period, ph: Double; var breacher: Bool; var still: Double; var calf = false
+    var ox = 0.0, oy = 0.0, bob = 0.0, course = -1 }
+struct Pod { var x0, vx, d: Double; var n: Int; var ph: Double; var offs: [P2] = []; var course = -1 }
 struct Critter { var kind: String; var x, y, r, w, ph: Double; var n = 0 }
 struct Pinniped { var kind: String; var x, y: Double; var on: String; var ph, dir: Double }
 struct Penguin { var x, y, ph, vx: Double; var swim: Bool }
@@ -14,7 +17,7 @@ struct Crab { var x, off, ph: Double; var c: RGB }
 struct Swimmer { var x, y, ph: Double; var hair, skin: RGB; var board: RGB?; var vis: Double }
 struct Snorkeler { var x, y, ph, drift: Double; var suit, skin: RGB; var vis: Double }
 struct Surfer { var x0, ph: Double; var board, suit, skin, hair: RGB; var ride: Bool; var speed, vis: Double }
-struct Walker { var path: Bool; var x0, vx, y, off: Double; var shirt, skin, hair: RGB; var dog: RGB?; var vis: Double }
+struct Walker { var path: Bool; var x0, vx, y, off: Double; var shirt, skin, hair: RGB; var dog: RGB?; var vis: Double; var course = -1 }
 struct Car { var lane: Int; var s0, v: Double; var c: RGB; var vis: Double }
 struct Stroller { var way: Int; var s0, v: Double; var shirt, skin, hair: RGB; var vis: Double }
 struct Kite { var x, y: Double; var c: [RGB]; var ph, len: Double }
@@ -37,200 +40,23 @@ extension Scene {
         "right": WhaleKind(L: 22, B: 8, c: RGB(26, 28, 34), hi: RGB(52, 56, 64), fin: 4, finC: RGB(26, 28, 34), fluke: true, period: (16, 24), blow: "v", callus: true),
         "orca": WhaleKind(L: 14, B: 4.5, c: RGB(18, 20, 26), hi: RGB(40, 44, 52), fin: 3, finC: RGB(18, 20, 26), fluke: false, period: (6, 9), blow: "small", orca: true)]
 
-    func findWater(_ dmin: Double, _ dmax: Double, _ near: (Double, Double, Double)? = nil, tries: Int = 300) -> P2? {
-        for _ in 0..<tries {
-            var x: Double, y: Double
-            if let n = near { x = n.0 + (R() - 0.5) * n.2 * 2; y = n.1 + (R() - 0.5) * n.2 * 1.6 } else { x = R() * Double(W); y = R() * Double(H) }
-            x = x.rounded(.down); y = y.rounded(.down)
-            if x < 2 || y < 2 || x >= Double(W) - 2 || y >= Double(H) - 2 { continue }
-            let i = Int(y) * W + Int(x)
-            if T[i] != 0 { continue }
-            if Double(dist[i]) >= dmin && Double(dist[i]) <= dmax { return P2(x, y) }
-        }
-        return nil
+    /// The space a whale's body, fins, flukes, blow and breach can reach, facing dir.
+    func whaleBox(_ w: Whale, _ dir: Double) -> Box {
+        let K = w.K, s = w.size, L = K.L * s, Bw = K.B * s
+        let two = K.blow == "v" || K.blow == "heart", rr = (1 + (K.blow == "small" ? 2 : 4)) * s * (two ? 0.7 : 1)
+        var fwd = max(L / 2 + 1, L * 0.3 + 5 + rr), back = L / 2 + s + 1
+        var side = max(Bw / 2 + 2.5, Bw * 0.4 + K.fin * s * 0.75 + 1, 4 * s + 1, 3 + 1.9 * rr)
+        if K.fluke { let splash = 2 + 7 * s * 0.9; side = max(side, 7 * s + 1, splash + 1); back = max(back, L * 0.2 + splash + 1); fwd = max(fwd, splash + 1 - L * 0.2) }
+        if w.breacher { fwd = max(fwd, L * 0.6 + 18); side = max(side, 14.6) }
+        return Box.facing(dir, fwd: fwd, back: back, side: side)
     }
 
-    func buildMoving() {
-        let Wd = Double(W), Hd = Double(H), A = B["animals"], Bo = B["boats"], Pe = B["people"], Pr = B["props"], ST = B["siteLife"]
-        let rockNear: (Double, Double, Double)? = shapes.isEmpty ? nil : { let sh = shapes[pickI(shapes.count)]; return (sh.cx, sh.cy, sh.rx * 1.6 + 6) }()
-        // boats
-        for ty in Bo.keys {
-            let n = cnt(Bo[ty].num ?? 0)
-            for _ in 0..<n {
-                guard let spec = Scene.MOVING[ty] else { continue }
-                let moving = R() < spec.0
-                let d = min(deepCap, range(spec.2.0, spec.2.1) * FS)
-                let dir: Double = R() < 0.5 ? -1 : 1, x0 = R() * Wd
-                let b = Boat(type: ty, x: 0, y: 0, ang: 0)
-                b.d = d; b.ph = R() * 6.28; b.coloured = true
-                b.c1 = pick(CLOTH); b.c2 = pick(CLOTH); b.c3 = pick(CLOTH)
-                b.people = (0..<6).map { _ in pick(CLOTH) }
-                b.skin = pick(SKIN)
-                if moving { b.moving = true; b.x0 = x0; b.vx = dir * range(spec.1.0, spec.1.1); b.ang = dir > 0 ? 0 : Double.pi }
-                else {
-                    guard let pt = findWater(spec.2.0 * FS, min(deepCap, spec.2.1 * FS)) else { continue }
-                    b.x = pt.x; b.y = pt.y; b.anchored = true; b.ang = range(-0.4, 0.4) + (R() < 0.5 ? 0 : Double.pi)
-                }
-                boats.append(b)
-            }
-        }
-        for b in boats where !b.coloured {
-            b.coloured = true; b.c1 = pick(CLOTH); b.c2 = pick(CLOTH); b.c3 = pick(CLOTH)
-            b.people = [pick(CLOTH), pick(CLOTH), pick(CLOTH)]; b.skin = pick(SKIN)
-        }
-        // whales
-        func addWhale(_ kind: String, _ n: Int, _ calfP: Double = 0.4) {
-            let K = Scene.WHALE_KINDS[kind]!
-            for _ in 0..<n {
-                let d = min(deepCap, range(kind == "orca" ? 28 : 40, kind == "orca" ? 60 : 78) * FS)
-                let x0 = R() * Wd * 2
-                let vx = (R() < 0.5 ? -1.0 : 1.0) * range(2, 4.5) * (kind == "orca" ? 2 : 1)
-                let size = range(0.9, 1.2), period = range(K.period.0, K.period.1), ph = R() * 20
-                let breacher = kind == "humpback" && R() < 0.35
-                let still = pick([0.1, 0.2, 0.45, 0.45])
-                let w = Whale(K: K, kind: kind, x0: x0, vx: vx, d: d, size: size, period: period, ph: ph, breacher: breacher, still: still)
-                whales.append(w)
-                if kind == "orca" {
-                    let pod = 2 + pickI(3)
-                    for _ in 0..<pod {
-                        var o = w
-                        o.x0 = w.x0 + range(-20, 20); o.d = w.d + range(-6, 6); o.size = range(0.6, 1.1); o.ph = w.ph + range(0, 1.5); o.still = pick([0.1, 0.2, 0.25])
-                        whales.append(o)
-                    }
-                } else if R() < calfP {
-                    var c = w
-                    c.x0 = w.x0 - 18 * (w.vx > 0 ? 1 : w.vx < 0 ? -1 : 0); c.d = max(16, d - 7); c.size = w.size * 0.55; c.ph = w.ph + 1.2
-                    c.breacher = false; c.calf = true; c.still = 0.15
-                    whales.append(c)
-                }
-            }
-        }
-        if opts.whales {
-            if A["whale"].truthy { let kind = A["whale"][0].str ?? "humpback", lo = A["whale"][1].num ?? 0, hi = A["whale"][2].num ?? 0; addWhale(kind, Int(lo + (R() * (hi - lo + 1)).rounded(.down))) }
-            if A["grayWhale"].truthy && R() < A["grayWhale"].or(0) { addWhale("gray", 1 + pickI(2), 0.7) }
-        } else { _ = R(); _ = R() }
-        if R() < A["dolphins"].or(0) {
-            let x0 = R() * Wd, vx = (R() < 0.5 ? -1.0 : 1.0) * range(9, 14), d = min(deepCap, range(30, 50) * FS), n = 3 + pickI(4), ph = R() * 5
-            dolphinPod = Pod(x0: x0, vx: vx, d: d, n: n, ph: ph)
-        }
-        func addCritter(_ kind: String, _ n: Int, _ dmin: Double, _ dmax: Double, _ near: (Double, Double, Double)? = nil) {
-            for _ in 0..<max(0, n) {
-                let pt = (near != nil ? findWater(dmin, dmax, near) : nil) ?? findWater(dmin, dmax)
-                if let pt { let r = range(3, 9), w = (R() < 0.5 ? -1.0 : 1.0) * range(0.12, 0.3), ph = R() * 6.28; critters.append(Critter(kind: kind, x: pt.x, y: pt.y, r: r, w: w, ph: ph)) }
-            }
-        }
-        addCritter("turtle", between(A["turtles"]), 5, 26 * FS, rockNear)
-        addCritter("manta", between(A["mantas"]), 12 * FS, 60 * FS)
-        addCritter("shark", between(A["sharks"]), 4, 22 * FS)
-        addCritter("ray", between(A["rays"]), 3, 14 * FQ)
-        let nc = between(A["crocs"])
-        var k = 0
-        while k < nc && river != nil {
-            for _ in 0..<400 {
-                let x = (R() * Wd).rounded(.down), y = (R() * Hd).rounded(.down), i = Int(y) * W + Int(x)
-                if isRiv[i] != 0 && dist[i] > 2 { let r = range(2, 5), w = (R() < 0.5 ? -1.0 : 1.0) * range(0.05, 0.12), ph = R() * 6.28; critters.append(Critter(kind: "croc", x: x, y: y, r: r, w: w, ph: ph)); break }
-            }
-            k += 1
-        }
-        for _ in 0..<cnt(A["fish"].num ?? 0) {
-            if let pt = findWater(6, 40, rockNear) {
-                let r = range(4, 10), w = range(0.3, 0.6) * (R() < 0.5 ? -1 : 1), ph = R() * 6.28, n = 10 + pickI(12)
-                critters.append(Critter(kind: "school", x: pt.x, y: pt.y, r: r, w: w, ph: ph, n: n))
-            }
-        }
-        // hauled-out seals / sea lions on rocks or sand
-        for (key, kind) in [("seals", "seal"), ("sealions", "sealion")] {
-            for _ in 0..<max(0, between(A[key])) {
-                var spot: (Double, Double, String)? = nil
-                if B["sealBeach"].truthy && R() < 0.85 { let x = range(Wd * 0.05, Wd * 0.95); spot = (Num.round(x), Num.round(shoreAt(x) + range(2, Hd * (B["sandFrac"].num ?? 0) * 0.5)), "sand") }
-                var j = 0
-                while j < 200 && spot == nil {
-                    let x = (R() * Wd).rounded(.down), y = (R() * Hd).rounded(.down), i = Int(y) * W + Int(x)
-                    if T[i] == 2 && rd[i] > 1.5 && rd[i] < 6 { spot = (x, y, "rock"); break }
-                    j += 1
-                }
-                if spot == nil || R() < 0.3 { if let pt = findWater(4, 30) { spot = (pt.x, pt.y, "water") } }
-                if let s = spot { let ph = R() * 6.28, dir: Double = R() < 0.5 ? -1 : 1; pinnipeds.append(Pinniped(kind: kind, x: s.0, y: s.1, on: s.2, ph: ph, dir: dir)) }
-            }
-        }
-        // penguins on sand and rocks, some swimming
-        for _ in 0..<cnt(Pr["penguins"].num ?? 0) {
-            let g = R()
-            var x: Double, y: Double
-            if g < 0.75 { x = range(Wd * 0.1, Wd * 0.9); y = shoreAt(x) + range(-1, Hd * 0.12) }
-            else { guard let pt = findWater(3, 25) else { continue }; x = pt.x; y = pt.y }
-            let ph = R() * 6.28, vx = (R() - 0.5) * 1.2
-            penguins.append(Penguin(x: x, y: y, ph: ph, vx: vx, swim: g >= 0.75))
-        }
-        for _ in 0..<cnt(Pr["tortoises"].num ?? 0) {
-            let x = range(Wd * 0.1, Wd * 0.9), y = Double(sandEnd[Int(Colour.clamp(Num.round(x), 0, Wd - 1))]) - range(3, 12), vx = (R() - 0.5) * 0.4, ph = R() * 6
-            tortoises.append(Tortoise(x: x, y: y, vx: vx, ph: ph))
-        }
-        for _ in 0..<cnt(3) {
-            let x = range(5, Wd - 5), off = range(4, 10), ph = R() * 6.28, c = R() < 0.5 ? RGB(214, 90, 52) : RGB(230, 150, 70)
-            crabs.append(Crab(x: x, off: off, ph: ph, c: c))
-        }
-        // people
-        for _ in 0..<cnt(Pe["swimmers"].num ?? 0) {
-            if let pt = findWater(2, 16 * FQ) {
-                let ph = R() * 6.28, hair = pick(HAIR), skin = pick(SKIN), board: RGB? = R() < 0.3 ? pick(CLOTH) : nil, vis = R()
-                swimmers.append(Swimmer(x: pt.x, y: pt.y, ph: ph, hair: hair, skin: skin, board: board, vis: vis))
-            }
-        }
-        for _ in 0..<cnt(Pe["snorkelers"].num ?? 0) {
-            if let pt = (rockNear != nil ? findWater(4, 22, rockNear) : findWater(4, 22)) ?? findWater(6, 20) {
-                let ph = R() * 6.28, drift = (R() - 0.5) * 0.8, suit = pick(CLOTH), skin = pick(SKIN), vis = R()
-                snorkelers.append(Snorkeler(x: pt.x, y: pt.y, ph: ph, drift: drift, suit: suit, skin: skin, vis: vis))
-            }
-        }
-        for _ in 0..<cnt(Pe["surfers"].num ?? 0) {
-            let x0 = R() * Wd, ph = R() * 30, board = pick(CLOTH), suit = R() < 0.7 ? RGB(24, 26, 32) : pick(CLOTH)
-            let skin = pick(SKIN), hair = pick(HAIR), ride = R() < 0.55, speed = range(6, 11) * (R() < 0.5 ? -1 : 1), vis = R()
-            surfers.append(Surfer(x0: x0, ph: ph, board: board, suit: suit, skin: skin, hair: hair, ride: ride, speed: speed, vis: vis))
-        }
-        for _ in 0..<cnt(Pe["walkers"].num ?? 0) {
-            let onPath = B["path"].truthy && R() < 0.5
-            let x0 = R() * Wd, vx = (R() < 0.5 ? -1.0 : 1.0) * range(2.5, 6)
-            let y = onPath ? pathY + 1 + Double(pickI(3)) : 0
-            let off = range(3, 7), shirt = pick(CLOTH), skin = pick(SKIN), hair = pick(HAIR)
-            let dog: RGB? = R() < Pe["dogs"].or(0) ? pick([RGB(150, 100, 60), RGB(230, 220, 200), RGB(40, 36, 32), RGB(200, 150, 80)]) : nil
-            let vis = R()
-            walkers.append(Walker(path: onPath, x0: x0, vx: vx, y: y, off: off, shirt: shirt, skin: skin, hair: hair, dog: dog, vis: vis))
-        }
-        // traffic on the real roads; every car on a lane keeps the same speed so none overtake through each other
-        for (li, ln) in lanes.enumerated() {
-            func outside(_ q: P2) -> Bool { q.x < 2 || q.y < 2 || q.x > Wd - 3 || q.y > Hd - 3 }
-            if ln.kind == "service" || ln.L < 30 || !outside(ln.pts[0]) || !outside(ln.pts[ln.pts.count - 1]) { continue }
-            let v = (ln.kind == "minor" ? range(4.5, 7) : range(8, 12)) / mpp * 0.8
-            let n = Int(Num.round(ln.L / (ln.kind == "minor" ? 150 : 50) * (ST["traffic"].num ?? 1) * (0.7 + R() * 0.6)))
-            for k in 0..<max(0, n) {
-                let s0 = (Double(k) + R() * 0.6) / Double(max(1, n)) * ln.L, c = CARC[pickI(CARC.count)], vis = R()
-                cars.append(Car(lane: li, s0: s0, v: v, c: c, vis: vis))
-            }
-        }
-        for (wi, wy) in walkways.enumerated() {
-            let n = Int(Num.round(wy.L / 80 * (ST["strollers"].num ?? 1) * (0.5 + R())))
-            for _ in 0..<max(0, n) {
-                let s0 = R() * wy.L * 2, v = range(2.5, 5), shirt = pick(CLOTH), skin = pick(SKIN), hair = pick(HAIR), vis = R()
-                strollers.append(Stroller(way: wi, s0: s0, v: v, shirt: shirt, skin: skin, hair: hair, vis: vis))
-            }
-        }
-        for _ in 0..<cnt(Pr["kites"].num ?? 0) {
-            let x = range(Wd * 0.1, Wd * 0.9), y = shoreAt(x) + range(10, 22), c = pick(FABRIC), ph = R() * 6, len = range(18, 30)
-            kites.append(Kite(x: x, y: y, c: c, ph: ph, len: len))
-        }
-        if R() < Pr["volleyball"].or(0) {
-            if let s = placeOnSand(26, 12, 12, 3) { let a = pick(CLOTH), b = pick(CLOTH); volley = Volley(x: s.x, y: s.y, cols: [a, b]) }
-        }
-        for bs in [A["birds"], A["birds2"]] where bs.truthy {
-            let kind = bs[0].str ?? "gull", dens = bs[1].num ?? 0
-            for _ in 0..<cnt(dens) {
-                let x0 = R() * Wd, y0 = range(Hd * 0.05, Hd * 0.7), vx = (R() < 0.5 ? -1.0 : 1.0) * range(8, 16), vy = range(-2, 2)
-                let ph = R() * 6.28, circle = R() < 0.4, r = range(10, 24)
-                birds.append(Bird(kind: kind, x0: x0, y0: y0, vx: vx, vy: vy, ph: ph, circle: circle, r: r))
-            }
-        }
-        if oceanPool != nil { for k in 0..<3 { let s = range(3, 6), ph = R() * 20, cap = pick(CLOTH); poolSwimmers.append(PoolSwimmer(lane: k, speed: s, ph: ph, cap: cap)) } }
+    /// how wide the band of breaking waves is
+    var surfZone: Double { (18 + (B["surf"].num ?? 0) * (WX["surf"].num ?? 1) * 16) * FS }
+
+    /// the cliff diver's rock (it needs no randomness, so it's found before anything takes the water below it)
+    func findDiver() {
+        let Wd = Double(W)
         if site != nil && B["diver"].truthy {
             var best: P2? = nil
             var y = 12
@@ -247,6 +73,357 @@ extension Scene {
             var best: P2? = nil
             outer: for y in 0..<H { for x in 0..<W where T[y * W + x] == 2 { best = P2(Double(x), Double(y)); break outer } }
             if let b = best { diver = P2(b.x, b.y + 3) }
+        }
+    }
+
+    func buildMoving() {
+        let Wd = Double(W), Hd = Double(H), A = B["animals"], Bo = B["boats"], Pe = B["people"], Pr = B["props"], ST = B["siteLife"]
+        let rockNear: (Double, Double, Double)? = shapes.isEmpty ? nil : { let sh = shapes[pickI(shapes.count)]; return (sh.cx, sh.cy, sh.rx * 1.6 + 6) }()
+        let GAP = Scene.GAP
+        findDiver()
+
+        // --- the water: rock, sand and structures are solid; boats already moored, the diver's splash and the
+        // surf where surfers ride are taken before anything else finds its place
+        let sea = SpaceGrid(W: W, H: H, taken: (0..<N).map { T[$0] != 0 || over[$0] != 0 ? 1 : 0 })
+        for b in boats where b.anchored && !b.skip {
+            if b.beached { _ = markBoat(sea, b.type, b.x, b.y, b.ang, gap: -1) }
+            else if b.type == "seaplaneDock" {
+                // tied up off the end of the boardwalk, clear of it and the villas, or not there at all
+                let out: Double = cos(b.ang) >= 0 ? 1 : -1
+                var ok = false
+                for k in 0..<10 where !ok { if markBoat(sea, b.type, b.x + Double(k) * 2 * out, b.y, b.ang, gap: 1) { b.x += Double(k) * 2 * out; ok = true } }
+                if !ok { b.skip = true }
+            }
+            // moored at the pier: touching it, never through it or another boat
+            else if !markBoat(sea, b.type, b.x, b.y, b.ang, gap: 0) { b.skip = true }
+        }
+        if let dv = diver { sea.mark(Box(x0: dv.x - 8, y0: dv.y - 17, x1: dv.x + 8, y1: dv.y - 3)) }
+        let sz = surfZone
+        rideOK = [Bool](repeating: false, count: W)
+        if (Pe["surfers"].num ?? 0) > 0 {
+            // the rows a surfer riding a wave centred at column x can reach
+            func band(_ x: Int) -> (Int, Int) {
+                var lo = Double.infinity, hi = -Double.infinity
+                for k in max(0, x - 9)...min(W - 1, x + 9) { lo = min(lo, Double(shore[k])); hi = max(hi, Double(shore[k])) }
+                return (Int((lo - (sz - 7) - 2.5).rounded(.down)), Int((hi - 0.45 * sz + 2.5).rounded(.up)))
+            }
+            for x in 0..<W { let (a, b) = band(x); rideOK[x] = sea.freeCells(x - 10, a - 1, x + 10, b + 1) }
+            for x in 0..<W { let (a, b) = band(x); sea.markCells(x, a, x, b) }
+        }
+        // --- the sand: only open sand is walkable; palm trunks, flags and everything put down on it are in the way
+        let sand = SpaceGrid(W: W, H: H, taken: (0..<N).map { T[$0] != 1 || occ[$0] != 0 ? 1 : 0 })
+        for pl in palms { let x = Int(Num.round(pl.x)), y = Int(Num.round(pl.y)); sand.markCells(x, y, x + 1, y) }
+        for f in flags { sand.mark(Box(x0: f.x + 1, y0: f.y - 1, x1: f.x + 3, y1: f.y)) }
+        for b in boats where b.beached { _ = markBoat(sand, b.type, b.x, b.y, b.ang, gap: -1) }
+        // --- bare rock, for seals hauled out
+        let perch = SpaceGrid(W: W, H: H, taken: (0..<N).map { T[$0] != 2 && T[$0] != 0 ? 1 : 0 })
+
+        // everything that crosses the whole scene on the water; each gets its course once the rest have their places
+        var travellers: [(d: Double, box: Box, take: (Int) -> Void)] = []
+
+        // boats
+        for ty in Bo.keys {
+            let n = cnt(Bo[ty].num ?? 0)
+            for _ in 0..<n {
+                guard let spec = Scene.MOVING[ty] else { continue }
+                let moving = R() < spec.0
+                let d = min(deepCap, range(spec.2.0, spec.2.1) * FS)
+                let dir: Double = R() < 0.5 ? -1 : 1, x0 = R() * Wd
+                let b = Boat(type: ty, x: 0, y: 0, ang: 0)
+                b.d = d; b.ph = R() * 6.28; b.coloured = true
+                b.c1 = pick(CLOTH); b.c2 = pick(CLOTH); b.c3 = pick(CLOTH)
+                b.people = (0..<6).map { _ in pick(CLOTH) }
+                b.skin = pick(SKIN)
+                if moving {
+                    b.moving = true; b.x0 = x0; b.vx = dir * range(spec.1.0, spec.1.1); b.ang = dir > 0 ? 0 : Double.pi
+                    let r = BOATREACH[ty] ?? (6, 6, 3)
+                    travellers.append((d, Box.facing(dir, fwd: r.fwd, back: r.back, side: r.side), { b.course = $0 }))
+                } else {
+                    let ang = range(-0.4, 0.4) + (R() < 0.5 ? 0 : Double.pi)
+                    var spot: P2? = nil
+                    for _ in 0..<300 where spot == nil {
+                        if let p = waterCandidate(spec.2.0 * FS, min(deepCap, spec.2.1 * FS)), markBoat(sea, ty, p.x, p.y, ang, gap: 1) { spot = p }
+                    }
+                    guard let pt = spot else { continue }
+                    b.x = pt.x; b.y = pt.y; b.anchored = true; b.ang = ang
+                }
+                boats.append(b)
+            }
+        }
+        for b in boats where !b.coloured {
+            b.coloured = true; b.c1 = pick(CLOTH); b.c2 = pick(CLOTH); b.c3 = pick(CLOTH)
+            b.people = [pick(CLOTH), pick(CLOTH), pick(CLOTH)]; b.skin = pick(SKIN)
+        }
+        // whales, in groups that keep their formation: a mother and calf, an orca pod
+        func addWhale(_ kind: String, _ n: Int, _ calfP: Double = 0.4) {
+            let K = Scene.WHALE_KINDS[kind]!
+            for _ in 0..<n {
+                let d = min(deepCap, range(kind == "orca" ? 28 : 40, kind == "orca" ? 60 : 78) * FS)
+                let x0 = R() * Wd * 2
+                let vx = (R() < 0.5 ? -1.0 : 1.0) * range(2, 4.5) * (kind == "orca" ? 2 : 1)
+                let size = range(0.9, 1.2), period = range(K.period.0, K.period.1), ph = R() * 20
+                let breacher = kind == "humpback" && R() < 0.35
+                let still = pick([0.1, 0.2, 0.45, 0.45])
+                var w = Whale(K: K, kind: kind, x0: x0, vx: vx, d: d, size: size, period: period, ph: ph, breacher: breacher, still: still)
+                w.bob = ph
+                let dir: Double = vx > 0 ? 1 : -1
+                var group = [w], boxes = [whaleBox(w, dir)]
+                // a place in the formation clear of the others, keeping the group within 44 of its middle
+                func join(_ o: Whale, _ at: () -> (Double, Double)) {
+                    let ob = whaleBox(o, dir)
+                    for _ in 0..<40 {
+                        let (ox, oy) = at(), b = ob.shifted(ox, oy)
+                        let all = boxes.reduce(b) { $0.union($1) }
+                        if all.x1 - all.x0 > 88 || boxes.contains(where: { $0.grown(GAP).overlaps(b) }) { continue }
+                        var m = o; m.ox = ox; m.oy = oy
+                        group.append(m); boxes.append(b)
+                        return
+                    }
+                }
+                if kind == "orca" {
+                    let pod = 2 + pickI(3)
+                    for _ in 0..<pod {
+                        var o = w
+                        o.size = range(0.6, 1.1); o.ph = w.ph + range(0, 1.5); o.still = pick([0.1, 0.2, 0.25])
+                        join(o) { (range(-30, 30), range(-12, 12)) }
+                    }
+                } else if R() < calfP {
+                    var c = w
+                    c.size = w.size * 0.55; c.ph = w.ph + 1.2; c.breacher = false; c.calf = true; c.still = 0.15
+                    join(c) { (-dir * range(12, 30), range(4, 12)) }
+                }
+                // centre the formation on its box
+                let gb = boxes.dropFirst().reduce(boxes[0]) { $0.union($1) }, cx = (gb.x0 + gb.x1) / 2, cy = (gb.y0 + gb.y1) / 2
+                let first = whales.count
+                for var m in group { m.ox -= cx; m.oy -= cy; whales.append(m) }
+                let box = Box(x0: gb.x0 - cx, y0: gb.y0 - cy - 2, x1: gb.x1 - cx, y1: gb.y1 - cy + 2)   // the group rises and falls 2
+                travellers.append((d, box, { k in for i in first..<(first + group.count) { self.whales[i].course = k } }))
+            }
+        }
+        if opts.whales {
+            if A["whale"].truthy { let kind = A["whale"][0].str ?? "humpback", lo = A["whale"][1].num ?? 0, hi = A["whale"][2].num ?? 0; addWhale(kind, Int(lo + (R() * (hi - lo + 1)).rounded(.down))) }
+            if A["grayWhale"].truthy && R() < A["grayWhale"].or(0) { addWhale("gray", 1 + pickI(2), 0.7) }
+        } else { _ = R(); _ = R() }
+        if R() < A["dolphins"].or(0) {
+            let x0 = R() * Wd, vx = (R() < 0.5 ? -1.0 : 1.0) * range(9, 14), d = min(deepCap, range(30, 50) * FS), n = 3 + pickI(4), ph = R() * 5
+            let dir: Double = vx > 0 ? 1 : -1, mb = Box.facing(dir, fwd: 3, back: 5, side: 1.5)
+            var offs: [P2] = [], boxes: [Box] = []
+            for _ in 0..<n {
+                for _ in 0..<30 {
+                    let ox = (R() - 0.5) * 22, oy = (R() - 0.5) * 10, b = mb.shifted(ox, oy)
+                    if !boxes.contains(where: { $0.grown(GAP).overlaps(b) }) { offs.append(P2(ox, oy)); boxes.append(b); break }
+                }
+            }
+            let gb = boxes.dropFirst().reduce(boxes[0]) { $0.union($1) }, cx = (gb.x0 + gb.x1) / 2, cy = (gb.y0 + gb.y1) / 2
+            dolphinPod = Pod(x0: x0, vx: vx, d: d, n: offs.count, ph: ph, offs: offs.map { P2($0.x - cx, $0.y - cy) })
+            travellers.append((d, gb.shifted(-cx, -cy), { self.dolphinPod?.course = $0 }))
+        }
+        func addCritter(_ kind: String, _ n: Int, _ dmin: Double, _ dmax: Double, _ near: (Double, Double, Double)? = nil) {
+            for _ in 0..<max(0, n) {
+                let r = range(3, 9), rr: Double = kind == "manta" ? 9 : kind == "shark" ? 7 : 5
+                let box = Box(x0: -r - rr - 0.5, y0: -0.6 * r - rr - 0.5, x1: r + rr + 0.5, y1: 0.6 * r + rr + 0.5)
+                let pt = (near != nil ? claimWater(sea, box, dmin, dmax, near) : nil) ?? claimWater(sea, box, dmin, dmax)
+                if let pt { let w = (R() < 0.5 ? -1.0 : 1.0) * range(0.12, 0.3), ph = R() * 6.28; critters.append(Critter(kind: kind, x: pt.x, y: pt.y, r: r, w: w, ph: ph)) }
+            }
+        }
+        addCritter("turtle", between(A["turtles"]), 5, 26 * FS, rockNear)
+        addCritter("manta", between(A["mantas"]), 12 * FS, 60 * FS)
+        addCritter("shark", between(A["sharks"]), 4, 22 * FS)
+        addCritter("ray", between(A["rays"]), 3, 14 * FQ)
+        let nc = between(A["crocs"])
+        var k = 0
+        while k < nc && river != nil {
+            let r = range(2, 5), box = Box(x0: -r - 7.5, y0: -0.6 * r - 7.5, x1: r + 7.5, y1: 0.6 * r + 7.5)
+            if let pt = claim(sea, box, tries: 400, {
+                let x = (R() * Wd).rounded(.down), y = (R() * Hd).rounded(.down), i = Int(y) * W + Int(x)
+                return isRiv[i] != 0 && dist[i] > 2 ? P2(x, y) : nil
+            }) { let w = (R() < 0.5 ? -1.0 : 1.0) * range(0.05, 0.12), ph = R() * 6.28; critters.append(Critter(kind: "croc", x: pt.x, y: pt.y, r: r, w: w, ph: ph)) }
+            k += 1
+        }
+        for _ in 0..<cnt(A["fish"].num ?? 0) {
+            let r = range(4, 10)
+            if let pt = claimWater(sea, Box(x0: -r - 1, y0: -0.6 * r - 1, x1: r + 1, y1: 0.6 * r + 1), 6, 40, rockNear) {
+                let w = range(0.3, 0.6) * (R() < 0.5 ? -1 : 1), ph = R() * 6.28, n = 10 + pickI(12)
+                critters.append(Critter(kind: "school", x: pt.x, y: pt.y, r: r, w: w, ph: ph, n: n))
+            }
+        }
+        // seals and sea lions hauled out on the sand or the rocks, or out in the water
+        let sealBox = Box(x0: -5, y0: -2, x1: 5, y1: 2)
+        for (key, kind) in [("seals", "seal"), ("sealions", "sealion")] {
+            for _ in 0..<max(0, between(A[key])) {
+                let swim = R() < 0.3
+                var spot: (Double, Double, String)? = nil
+                if !swim && B["sealBeach"].truthy && R() < 0.85 {
+                    if let p = claim(sand, sealBox, tries: 20, {
+                        let x = range(Wd * 0.05, Wd * 0.95)
+                        return P2(Num.round(x), Num.round(shoreAt(x) + range(2, Hd * (B["sandFrac"].num ?? 0) * 0.5)))
+                    }) { spot = (p.x, p.y, "sand") }
+                }
+                var j = 0
+                while !swim && j < 200 && spot == nil {
+                    let x = (R() * Wd).rounded(.down), y = (R() * Hd).rounded(.down), i = Int(y) * W + Int(x)
+                    // on the rock, hanging out over the water only where that's clear
+                    if T[i] == 2 && rd[i] > 1.5 && rd[i] < 6 {
+                        let b = sealBox.shifted(x, y)
+                        if perch.free(b.grown(GAP)) && waterClear(sea, b.grown(GAP)) { perch.mark(b); markWater(sea, b); spot = (x, y, "rock") }
+                    }
+                    j += 1
+                }
+                if spot == nil, let pt = claimWater(sea, Box(x0: -6, y0: -3, x1: 6, y1: 4), 4, 30) { spot = (pt.x, pt.y, "water") }
+                if let s = spot { let ph = R() * 6.28, dir: Double = R() < 0.5 ? -1 : 1; pinnipeds.append(Pinniped(kind: kind, x: s.0, y: s.1, on: s.2, ph: ph, dir: dir)) }
+            }
+        }
+        // penguins on the sand, some swimming
+        for _ in 0..<cnt(Pr["penguins"].num ?? 0) {
+            let g = R()
+            var spot: P2?
+            if g < 0.75 { spot = claim(sand, Box(x0: -2.5, y0: 0, x1: 3.5, y1: 2), tries: 30) { let x = range(Wd * 0.1, Wd * 0.9); return P2(x, shoreAt(x) + range(-1, Hd * 0.12)) } }
+            else { spot = claimWater(sea, Box(x0: -13, y0: -3, x1: 12, y1: 3), 3, 25) }
+            guard let p = spot else { continue }
+            let ph = R() * 6.28, vx = (R() - 0.5) * 1.2
+            penguins.append(Penguin(x: p.x, y: p.y, ph: ph, vx: vx, swim: g >= 0.75))
+        }
+        for _ in 0..<cnt(Pr["tortoises"].num ?? 0) {
+            guard let p = claim(sand, Box(x0: -9.5, y0: -2.5, x1: 10.5, y1: 2.5), tries: 30, {
+                let x = range(Wd * 0.1, Wd * 0.9); return P2(x, Double(sandEnd[Int(Colour.clamp(Num.round(x), 0, Wd - 1))]) - range(3, 12))
+            }) else { continue }
+            let vx = (R() - 0.5) * 0.4, ph = R() * 6
+            tortoises.append(Tortoise(x: p.x, y: p.y, vx: vx, ph: ph))
+        }
+        for _ in 0..<cnt(3) {
+            for _ in 0..<30 {
+                let x = range(5, Wd - 5), off = range(4, 10)
+                var lo = Double.infinity, hi = -Double.infinity
+                for j in -4...5 { let s = shoreAt(x + Double(j)); lo = min(lo, s); hi = max(hi, s) }
+                let b = Box(x0: x - 3.5, y0: lo + off - 0.5, x1: x + 4.5, y1: hi + off + 0.5)
+                if !sand.free(b.grown(GAP)) { continue }
+                sand.mark(b)
+                let ph = R() * 6.28, c = R() < 0.5 ? RGB(214, 90, 52) : RGB(230, 150, 70)
+                crabs.append(Crab(x: x, off: off, ph: ph, c: c))
+                break
+            }
+        }
+        // people in the water, each in a spot of their own
+        for _ in 0..<cnt(Pe["swimmers"].num ?? 0) {
+            if let pt = claimWater(sea, Box(x0: -6, y0: -3, x1: 6, y1: 5), 2, 16 * FQ) {
+                let ph = R() * 6.28, hair = pick(HAIR), skin = pick(SKIN), board: RGB? = R() < 0.3 ? pick(CLOTH) : nil, vis = R()
+                swimmers.append(Swimmer(x: pt.x, y: pt.y, ph: ph, hair: hair, skin: skin, board: board, vis: vis))
+            }
+        }
+        let snorkBox = Box(x0: -9.5, y0: -3.5, x1: 9.5, y1: 7.5)
+        for _ in 0..<cnt(Pe["snorkelers"].num ?? 0) {
+            if let pt = (rockNear != nil ? claimWater(sea, snorkBox, 4, 22, rockNear) : claimWater(sea, snorkBox, 4, 22)) ?? claimWater(sea, snorkBox, 6, 20) {
+                let ph = R() * 6.28, drift = (R() - 0.5) * 0.8, suit = pick(CLOTH), skin = pick(SKIN), vis = R()
+                snorkelers.append(Snorkeler(x: pt.x, y: pt.y, ph: ph, drift: drift, suit: suit, skin: skin, vis: vis))
+            }
+        }
+        // surfers: riders share the break (see below); the rest wait for a wave just beyond it, each in a spot of their own
+        var riders: [Int] = []
+        for _ in 0..<cnt(Pe["surfers"].num ?? 0) {
+            let x0 = R() * Wd, ph = R() * 30, board = pick(CLOTH), suit = R() < 0.7 ? RGB(24, 26, 32) : pick(CLOTH)
+            let skin = pick(SKIN), hair = pick(HAIR), ride = R() < 0.55, speed = range(6, 11) * (R() < 0.5 ? -1 : 1), vis = R()
+            if ride { riders.append(surfers.count); surfers.append(Surfer(x0: x0, ph: ph, board: board, suit: suit, skin: skin, hair: hair, ride: true, speed: speed, vis: vis)); continue }
+            var spot: Double? = nil
+            for k in 0..<40 where spot == nil {
+                let x = k == 0 ? x0 : R() * Wd, base = shoreAt(x) - sz - 8
+                var lo = 0.0, hi = 0.0
+                for j in -7...7 { let dl = shoreAt(x + Double(j)) - shoreAt(x); lo = min(lo, dl); hi = max(hi, dl) }
+                let b = Box(x0: x - 8.5, y0: base + lo - 4.5, x1: x + 8.5, y1: base + hi + 9.5)
+                if sea.free(b.grown(GAP)) { sea.mark(b); spot = x }
+            }
+            if let x = spot { surfers.append(Surfer(x0: x, ph: ph, board: board, suit: suit, skin: skin, hair: hair, ride: false, speed: speed, vis: vis)) }
+        }
+        // the waves peel one way, so everyone riding goes that way at one speed, spaced out along the break
+        if let r0 = riders.first {
+            let span = Wd + 90, sp = surfers[r0].speed, n = min(riders.count, Int(span / 24)), slot = span / Double(n)
+            for (k, i) in riders.enumerated() {
+                if k >= n { surfers[i].vis = 2; continue }
+                surfers[i].speed = sp; surfers[i].ph = 0
+                surfers[i].x0 = Double(k) * slot + R() * (slot - 24)
+            }
+            surfers.removeAll { $0.vis > 1 }
+        }
+        for _ in 0..<cnt(Pe["walkers"].num ?? 0) {
+            let onPath = B["path"].truthy && R() < 0.5
+            let x0 = R() * Wd, vx = (R() < 0.5 ? -1.0 : 1.0) * range(2.5, 6)
+            let y = onPath ? pathY + 1 + Double(pickI(3)) : 0
+            let off = range(3, 7), shirt = pick(CLOTH), skin = pick(SKIN), hair = pick(HAIR)
+            let dog: RGB? = R() < Pe["dogs"].or(0) ? pick([RGB(150, 100, 60), RGB(230, 220, 200), RGB(40, 36, 32), RGB(200, 150, 80)]) : nil
+            let vis = R()
+            walkers.append(Walker(path: onPath, x0: x0, vx: vx, y: y, off: off, shirt: shirt, skin: skin, hair: hair, dog: dog, vis: vis))
+        }
+        // on the path, everyone going the same way keeps one pace, spread out, each way on its own side
+        for dir in [-1.0, 1.0] {
+            let idx = walkers.indices.filter { walkers[$0].path && (walkers[$0].vx > 0) == (dir > 0) }
+            guard let f = idx.first else { continue }
+            let v = walkers[f].vx, span = Wd + 90, n = min(idx.count, Int(span / 12)), slot = span / Double(n)
+            for (k, i) in idx.enumerated() {
+                walkers[i].vx = v; walkers[i].y = pathY + (dir > 0 ? 3 : 0)
+                walkers[i].x0 = k < n ? Double(k) * slot + R() * (slot - 12) : .nan
+            }
+        }
+        walkers.removeAll { $0.x0.isNaN }
+        // traffic on the real roads; every car on a lane keeps the same speed so none overtake through each other
+        for (li, ln) in lanes.enumerated() {
+            func outside(_ q: P2) -> Bool { q.x < 2 || q.y < 2 || q.x > Wd - 3 || q.y > Hd - 3 }
+            if ln.kind == "service" || ln.L < 30 || !outside(ln.pts[0]) || !outside(ln.pts[ln.pts.count - 1]) { continue }
+            let v = (ln.kind == "minor" ? range(4.5, 7) : range(8, 12)) / mpp * 0.8
+            let n = Int(Num.round(ln.L / (ln.kind == "minor" ? 150 : 50) * (ST["traffic"].num ?? 1) * (0.7 + R() * 0.6)))
+            for k in 0..<max(0, n) {
+                let s0 = (Double(k) + R() * 0.6) / Double(max(1, n)) * ln.L, c = CARC[pickI(CARC.count)], vis = R()
+                cars.append(Car(lane: li, s0: s0, v: v, c: c, vis: vis))
+            }
+        }
+        // people strolling the footpaths, out and back at one pace per path, never in step with each other
+        for (wi, wy) in walkways.enumerated() {
+            let n = Int(Num.round(wy.L / 80 * (ST["strollers"].num ?? 1) * (0.5 + R())))
+            let v = range(2.5, 5), L2 = 2 * wy.L
+            var at: [Double] = []
+            for _ in 0..<max(0, n) {
+                let s0 = R() * L2, shirt = pick(CLOTH), skin = pick(SKIN), hair = pick(HAIR), vis = R()
+                if !at.allSatisfy({ let dd = Num.modP(s0 - $0, L2); return dd >= 8 && dd <= L2 - 8 }) { continue }
+                at.append(s0)
+                strollers.append(Stroller(way: wi, s0: s0, v: v, shirt: shirt, skin: skin, hair: hair, vis: vis))
+            }
+        }
+        for _ in 0..<cnt(Pr["kites"].num ?? 0) {
+            let c = pick(FABRIC), ph = R() * 6, len = range(18, 30)
+            guard let p = claim(sand, Box(x0: -1, y0: -1, x1: 1, y1: 2), tries: 30, { let x = range(Wd * 0.1, Wd * 0.9); return P2(Num.round(x), Num.round(shoreAt(x) + range(10, 22))) }) else { continue }
+            kites.append(Kite(x: p.x, y: p.y, c: c, ph: ph, len: len))
+        }
+        if R() < Pr["volleyball"].or(0) {
+            if let s = placeOnSand(26, 12, 12, 3) {
+                let a = pick(CLOTH), b = pick(CLOTH); volley = Volley(x: s.x, y: s.y, cols: [a, b])
+                sand.mark(Box(x0: s.x, y0: s.y - 2, x1: s.x + 26, y1: s.y + 12))
+            }
+        }
+        for bs in [A["birds"], A["birds2"]] where bs.truthy {
+            let kind = bs[0].str ?? "gull", dens = bs[1].num ?? 0
+            for _ in 0..<cnt(dens) {
+                let x0 = R() * Wd, y0 = range(Hd * 0.05, Hd * 0.7), vx = (R() < 0.5 ? -1.0 : 1.0) * range(8, 16), vy = range(-2, 2)
+                let ph = R() * 6.28, circle = R() < 0.4, r = range(10, 24)
+                birds.append(Bird(kind: kind, x0: x0, y0: y0, vx: vx, vy: vy, ph: ph, circle: circle, r: r))
+            }
+        }
+        if oceanPool != nil { for k in 0..<3 { let s = range(3, 6), ph = R() * 20, cap = pick(CLOTH); poolSwimmers.append(PoolSwimmer(lane: k, speed: s, ph: ph, cap: cap)) } }
+
+        // --- courses: shallowest first, each keeping clear of everything placed and every course before it
+        for t in travellers.sorted(by: { $0.d < $1.d }) {
+            let d = t.d
+            courses.append(route(sea, { self.shoreAt($0) - d }, t.box, away: -1, maxShift: .infinity))
+            t.take(courses.count - 1)
+        }
+        // the footpaths strollers walk (either side) are no place for beach walkers
+        for wi in Set(strollers.map { $0.way }) {
+            let r = Traffic.KEEP_RIGHT + 2
+            for p in smoothed(walkways[wi]).pts { sand.mark(Box(x0: p.x - r, y0: p.y - r, x1: p.x + r, y1: p.y + r)) }
+        }
+        // beach walkers keep to the wet sand where they can, stepping up the beach around what's in the way
+        for i in walkers.indices.filter({ !walkers[$0].path }).sorted(by: { walkers[$0].off < walkers[$1].off }) {
+            let wk = walkers[i], right = wk.vx > 0
+            let box = wk.dog == nil ? Box(x0: -1.5, y0: 0, x1: 1.5, y1: 2) : right ? Box(x0: -7.5, y0: 0, x1: 1.5, y1: 2) : Box(x0: -1.5, y0: 0, x1: 7.5, y1: 2)
+            courses.append(route(sand, { self.shoreAt($0) + wk.off }, box, away: 1, maxShift: 24 * FQ))
+            walkers[i].course = courses.count - 1
         }
         if let dv = diver, site != nil {
             var k = 0
