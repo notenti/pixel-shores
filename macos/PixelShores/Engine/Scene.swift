@@ -101,6 +101,12 @@ final class Scene {
     var cloudTex: NoiseTex? = nil, fogTex: NoiseTex? = nil
     /// where each car was drawn this frame, for its lights
     var carState: [(on: Bool, x: Double, y: Double, ux: Double, uy: Double)] = []
+    /// the courses of everything that crosses the scene (SceneSpace), where a surfer can ride a wave clear of
+    /// everything, and the cars and strollers taking turns (SceneTraffic)
+    var courses: [Course] = [], rideOK: [Bool] = []
+    var traffic: Traffic? = nil
+    /// for tests: set it, and each frame notes any two solid things drawn over each other
+    var overlaps: Overlaps? = nil
 
     @inline(__always) func shoreAt(_ x: Double) -> Double { Double(shore[Int(Colour.clamp(Num.round(x), 0, Double(W - 1)))]) }
 
@@ -151,6 +157,7 @@ final class Scene {
         buildTrees()
         buildMoving()
         carState = Array(repeating: (false, 0, 0, 0, 0), count: cars.count)
+        buildTraffic()
         if opts.live { buildLiveExtras() }
     }
 

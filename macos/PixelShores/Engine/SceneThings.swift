@@ -33,7 +33,7 @@ final class Boat {
     var anchored = false, beached = false, skip = false
     var ph = 0.0
     // a sailing boat's course (moving), depth from the shore, start and speed; its crew's colours
-    var moving = false, d = 0.0, x0 = 0.0, vx = 0.0
+    var moving = false, d = 0.0, x0 = 0.0, vx = 0.0, course = -1
     var coloured = false, c1 = RGB(), c2 = RGB(), c3 = RGB(), people: [RGB] = [], skin = RGB()
     /// on its daily schedule right now (decided while it's off screen)
     var on: Bool? = nil
@@ -294,7 +294,9 @@ extension Scene {
                 let cum = cumulative(q)
                 return PathLine(pts: q, cum: cum, L: cum[cum.count - 1], kind: rd.kind)
             }
-            if rd.kind == "major1" { lanes.append(ln(rd.pts, 0)) } else { lanes.append(ln(rd.pts, rd.w / 4)); lanes.append(ln(rd.pts.reversed(), rd.w / 4)) }
+            // (at least 2 out from the middle, so two cars pass each other even where the road is drawn narrow)
+            let side = max(rd.w / 4, 2)
+            if rd.kind == "major1" { lanes.append(ln(rd.pts, 0)) } else { lanes.append(ln(rd.pts, side)); lanes.append(ln(rd.pts.reversed(), side)) }
         }
         // footpaths and beach walks (never across the sand or the sea)
         for pa in data["paths"].array {
@@ -310,6 +312,9 @@ extension Scene {
             if pts.count > 1 { for k in 1..<pts.count { L += Num.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y) } }
             if L > 20 { walkways.append(PathLine(pts: pts, cum: cumulative(pts), L: L)) }
         }
+        // whoever strolls a footpath walks its right-hand side: nothing gets put down there
+        let r = Traffic.KEEP_RIGHT + 2
+        for wy in walkways { for p in smoothed(wy).pts { mark(p.x - r, p.y - r, 2 * r + 1, 2 * r + 1) } }
         // pools
         for f in data["pools"].array {
             let pix = polyPixels(P(f.array[...])), set = Set(pix)
@@ -559,7 +564,9 @@ extension Scene {
                 let fx = x + 3
                 let a = fx - Num.round(range(24, 40)), ay = Num.round(shoreAt(fx - 30) + 6)
                 let b = fx + Num.round(range(24, 40)), by = Num.round(shoreAt(fx + 30) + 6)
-                flags = [P2(a, ay), P2(b, by)]
+                // each flag where the sand is clear
+                flags = [P2(a, ay), P2(b, by)].filter { freeRect($0.x + 1, $0.y - 1, 3, 2, [1], 0) }
+                for f in flags { mark(f.x + 1, f.y - 1, 3, 2) }
             }
         }
         // beach bar
