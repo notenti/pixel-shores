@@ -86,6 +86,17 @@ final class Happenings {
     private var notBefore: [String: Double] = [:]
     /// for a look at one: start this kind at the next look, whatever the moment
     static var force: String? = nil
+    /// a day's highlights (see Engine): one happening after another, each kind in turn, the long waits in them shorter
+    nonisolated(unsafe) static var reelMode = false
+    /// a stretch of time in a happening, shortened in the highlights
+    func span(_ seconds: Double) -> Double { Happenings.reelMode ? seconds * 0.3 : seconds }
+    /// when each kind was last shown in the highlights, and the hour the next may start (time races on between)
+    private var shown: [String: Double] = [:]
+    private var reelNext = -1.0
+    /// is anything happening?
+    var busy: Bool { !outings.isEmpty }
+    /// what's happening (for the overlay)
+    var showing: String { outings.map { $0.kind }.joined(separator: ", ") }
     /// for a look at what's happening: told of each happening as it starts, parks, sets out and ends
     static var trace: ((String) -> Void)? = nil
 
@@ -121,8 +132,8 @@ final class Happenings {
             return false
         }
         if t >= nextLook {
-            nextLook = t + range(4, 12)
-            look()
+            nextLook = t + (Happenings.reelMode ? 1.5 : range(4, 12))
+            if Happenings.reelMode { reelLook() } else { look() }
         }
     }
 
@@ -179,6 +190,18 @@ final class Happenings {
             r -= w
             if r <= 0 { start(k); return }
         }
+    }
+
+    /// In the highlights: once nothing's happening, the next kind the moment suits that's gone longest unseen.
+    private func reelLook() {
+        if let f = Happenings.force { Happenings.force = nil; start(f); return }
+        guard outings.isEmpty else { return }
+        let hr = now.hour
+        // a new lap of the day starts over
+        if reelNext < 0 || hr + 6 < reelNext { reelNext = hr }
+        if hr < reelNext { return }
+        let order = kinds.filter { $0.weight(self) > 0 }.sorted { shown[$0.name, default: -1] < shown[$1.name, default: -1] }
+        for k in order where start(k.name) { shown[k.name] = now.t; reelNext = hr + range(0.8, 1.35); return }
     }
 
     /// how much the moment suits someone coming, or going
