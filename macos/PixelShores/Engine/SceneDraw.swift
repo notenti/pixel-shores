@@ -1,0 +1,955 @@
+// A frame. Everything per pixel (water, foam, clouds, fog, light) is the
+// Metal kernel's work (Shores.metal); this moves the living things and writes them into sparse sprite
+// layers the kernel lays over its passes, and fills the kernel's inputs.
+
+import Foundation
+
+/// One sprite layer: premultiplied R, G, B, A bytes in memory the GPU reads directly, cleared each frame by
+/// remembering what was written.
+final class SpriteLayer {
+    let buf: UnsafeMutablePointer<UInt32>
+    let count: Int
+    private(set) var dirty: [Int32] = []
+    init(_ buf: UnsafeMutablePointer<UInt32>, count: Int) { self.buf = buf; self.count = count }
+    func clear() { for i in dirty { buf[Int(i)] = 0 }; dirty.removeAll(keepingCapacity: true) }
+    @inline(__always) func set(_ i: Int, _ v: UInt32) { if buf[i] == 0 { dirty.append(Int32(i)) }; buf[i] = v }
+    /// lay colour c over what the layer holds at i with opacity a, as plot() mixes it over the frame
+    @inline(__always) func put(_ i: Int, _ c: RGB, _ a: Double) {
+        if a >= 1 { set(i, Colour.pack(c)); return }
+        let p = buf[i], ia = 1 - a
+        if p == 0 { dirty.append(Int32(i)) }
+        let r = Colour.clamp(c.x, 0, 255) * a + Double(p & 255) * ia
+        let g = Colour.clamp(c.y, 0, 255) * a + Double(p >> 8 & 255) * ia
+        let b = Colour.clamp(c.z, 0, 255) * a + Double(p >> 16 & 255) * ia
+        let A = 255 * a + Double(p >> 24) * ia
+        buf[i] = UInt32(Num.round(A)) << 24 | UInt32(Num.round(b)) << 16 | UInt32(Num.round(g)) << 8 | UInt32(Num.round(r))
+    }
+}
+
+/// What a frame draws into: the GPU's shader inputs, sprite layers, palm poses and raindrops.
+struct GPUFrame {
+    var U: UnsafeMutablePointer<Float>
+    var towels, under, mid, top, rain, lights: SpriteLayer
+    var palms: UnsafeMutablePointer<UInt8>, palmCapacity: Int
+    var rainRecords: UnsafeMutablePointer<Float>, rainCapacity: Int
+    var layers: [SpriteLayer] { [towels, under, mid, top, rain, lights] }
+}
+
+/// The live wallpaper's inputs to a frame (from LiveScene.frame).
+struct LiveInputs {
+    var hour = 12.0, lights = 0.0, crowd = 1.0, walkers = 1.0, surfers = 1.0, tide = 0.0, wind = 0.0
+    var fog = 0.0, clouds = 0.0, rain = 0.0, grey = 0.0, dark = 1.0
+    var glint = 0.0, glintC = RGB(255, 255, 255), amt = 0.3, sv = RGB(0, 0, 0)
+    var gradeMul = RGB(1, 1, 1), gradeAdd = RGB(0, 0, 0)
+    var wshade: [UInt8] = []
+}
+
+/// The shader inputs, by name; Shores.metal gets a #define for each, so they're named in one place only.
+enum GU: Int, CaseIterable {
+    case W, H, sd, bio, surfZone, waveP, surfAmp, waveOff, waveSet, s09, s21, s26, tf2,
+         swT, wcOn, wcP, amt, foamR, foamG, foamB, causR, causG, causB, cauPh, cauG, cauGW, tide22,
+         wc0R, wc0G, wc0B, cloudAmt, fogAmt, cWind, fWind, svx, svy, cTW, ctw, cth, cpad, fTW, ftw, fth, fpad,
+         gradeOn, grey, dark, m0, m1, m2, a0, a1, a2, lightning, crestGlow, fireworks, shadowR, shadowG, shadowB,
+         fogR, fogG, fogB, rainCount, rainA
+    static var names: [String] { allCases.map { "\($0)" } }
+}
+
+let BIRDC: [String: (RGB, RGB)] = ["pelican": (RGB(120, 100, 80), RGB(60, 50, 40)), "puffin": (RGB(30, 30, 34), RGB(240, 120, 40)),
+    "macaw": (RGB(222, 46, 40), RGB(40, 92, 210)), "cormorant": (RGB(38, 38, 42), RGB(20, 20, 24)), "frigate": (RGB(30, 30, 36), RGB(16, 16, 20)),
+    "tern": (RGB(252, 252, 250), RGB(40, 40, 44))]
+let BOATLEN: [String: Double] = ["sailboat": 18, "yacht": 30, "catamaran": 32, "canoe": 28, "longtail": 24, "panga": 16, "caique": 14, "dhoni": 26,
+    "rowboat": 9, "kayak": 9, "sup": 12, "jetski": 6, "rib": 8, "trawler": 22, "seaplane": 20, "seaplaneDock": 20, "ship": 60, "zodiac": 8,
+    "windsurf": 8, "kitesurf": 5]
+
+/// daily boat schedules for the live wallpaper (hours, local time)
+func boatActive(_ type: String, _ h: Double) -> Bool {
+    func inR(_ a: Double, _ b: Double) -> Bool { h >= a && h < b }
+    switch type {
+    case "trawler": return true
+    case "panga", "longtail", "caique", "dhoni": return inR(5, 9.5) || inR(15, 19.5)
+    case "catamaran", "ship", "canoe", "zodiac", "seaplane": return inR(8.5, 18.5)
+    case "kayak", "sup": return inR(6.5, 18)
+    case "windsurf", "kitesurf": return inR(10.5, 18.3)
+    case "jetski", "rib": return inR(10, 17.5)
+    default: return inR(8, 19.5)
+    }
+}
+
+@inline(__always) private func sgn(_ v: Double) -> Double { v > 0 ? 1 : v < 0 ? -1 : 0 }
+
+extension Scene {
+    func wrapX(_ x: Double) -> Double { let span = Double(W) + 90; return Num.modP(x, span) - 45 }
+
+    /// Draw the moving things of the frame at animation time t (seconds) into gp, and fill its shader inputs.
+    func draw(_ t: Double, _ live: LiveInputs, _ gp: GPUFrame) {
+        let Wd = Double(W), Hd = Double(H), WHITE = Colour.WHITE, BLACK = Colour.BLACK, SHADOW = Colour.SHADOW, U = gp.U
+        let AMT = live.amt, SVd = live.sv, WSH = live.wshade
+        let night = live.lights > 0.8, lightsOn = live.lights > 0.35
+        let cloudAmt = live.clouds, fogAmt = live.fog, rainAmt = live.rain
+        let foam = colFoam
+        for l in gp.layers { l.clear() }
+        func u(_ k: GU, _ v: Double) { U[k.rawValue] = Float(v) }
+
+        // people on towels, by how busy the beach is
+        for tw in towelsLive where !(tw.vis > live.crowd) {
+            func set(_ X0: Double, _ Y0: Double, _ c: RGB) { let X = Num.round(X0), Y = Num.round(Y0); if X >= 0 && Y >= 0 && X < Wd && Y < Hd { gp.towels.put(Int(Y) * W + Int(X), c, 1) } }
+            for yy in 0..<11 { for xx in 0..<5 { set(tw.x + Double(xx), tw.y + Double(yy), xx % 2 != 0 ? tw.fab[0] : tw.fab[1]) } }
+            if tw.r[0] < 0.8 && tw.vis < live.crowd * 0.85 {
+                let sk = SKIN[Int((tw.r[1] * Double(SKIN.count)).rounded(.down))], suit = CLOTH[Int((tw.r[2] * Double(CLOTH.count)).rounded(.down))]
+                stamp(Scene.LYING, tw.x, tw.y + 1, ["H": HAIR[Int((tw.r[3] * Double(HAIR.count)).rounded(.down))], "K": sk, "U": tw.r[3] < 0.5 ? suit : sk, "B": suit], set)
+            }
+        }
+        var LAY = gp.under
+        func plot(_ x0: Double, _ y0: Double, _ c: RGB, _ a: Double = 1) {
+            let x = Num.round(x0), y = Num.round(y0)
+            if x < 0 || y < 0 || x >= Wd || y >= Hd { return }
+            LAY.put(Int(y) * W + Int(x), c, a)
+        }
+        func plotW(_ x0: Double, _ y0: Double, _ c: RGB, _ a: Double = 1) {
+            let x = Num.round(x0), y = Num.round(y0)
+            if x < 0 || y < 0 || x >= Wd || y >= Hd { return }
+            let i = Int(y) * W + Int(x)
+            if T[i] != 0 { return }
+            LAY.put(i, c, a)
+        }
+
+        // --- water surface: the shader's inputs. Long-running phases are reduced here in double precision,
+        // since the GPU's 32-bit floats would lose the fraction after a few hours.
+        let surfAmp = (B["surf"].num ?? 0) * (WX["surf"].num ?? 1), waveP = (11 + surfAmp * 3) * FQ, waveV = (4.5 + surfAmp * 1.5) * FQ, surfZone = (18 + surfAmp * 16) * FS
+        let swT = live.tide * 1.6, wcOn = WX["whitecaps"].truthy || live.wind > 0.6, wcP = WX["whitecaps"].truthy ? 0.012 : (live.wind - 0.6) * 0.02
+        let tf2 = (t * 2).rounded(.down), TAU = Double.pi * 2
+        let CPER = Double.pi * 2 / 0.8, CFRAMES = 48.0
+        let wv = t * waveV, ck = Num.mod((Num.modP(t, CPER) / CPER * CFRAMES).rounded(.down), CFRAMES)
+        u(.W, Wd); u(.H, Hd); u(.sd, sd); u(.bio, B["bio"].truthy ? 1 : 0); u(.surfZone, surfZone); u(.waveP, waveP); u(.surfAmp, surfAmp)
+        u(.waveOff, Num.modP(wv, waveP)); u(.waveSet, (wv / waveP).rounded(.down))
+        u(.s09, Num.modP(t * 0.9, TAU)); u(.s21, Num.modP(t * 2.1, TAU)); u(.s26, Num.modP(t * 2.6, TAU)); u(.tf2, tf2)
+        u(.swT, swT); u(.wcOn, wcOn ? 1 : 0); u(.wcP, wcP); u(.amt, AMT)
+        u(.foamR, foam.x); u(.foamG, foam.y); u(.foamB, foam.z); u(.causR, colCaustic.x); u(.causG, colCaustic.y); u(.causB, colCaustic.z)
+        u(.cauPh, ck / CFRAMES * CPER * 0.8); u(.cauG, cg); u(.cauGW, Double(cgw))
+        u(.tide22, live.tide * 2.2); u(.wc0R, WC[0].x); u(.wc0G, WC[0].y); u(.wc0B, WC[0].z)
+        u(.shadowR, SHADOW.x); u(.shadowG, SHADOW.y); u(.shadowB, SHADOW.z); u(.fogR, Colour.FOGC.x); u(.fogG, Colour.FOGC.y); u(.fogB, Colour.FOGC.z)
+
+        // --- underwater life ---
+        for cr in critters {
+            let th = cr.ph + t * cr.w
+            if cr.kind == "school" {
+                for k in 0..<cr.n {
+                    let a = th * 1.5 + Double(k) * 2.399, rr = cr.r * (0.4 + 0.6 * Num.mod(Double(k) * 0.618, 1))
+                    plotW(cr.x + cos(a) * rr, cr.y + sin(a) * rr * 0.6, RGB(200, 215, 225), 0.55)
+                }
+                continue
+            }
+            let x = cr.x + cos(th) * cr.r, y = cr.y + sin(th) * cr.r * 0.6
+            var hx = -sin(th) * sgn(cr.w), hy = cos(th) * 0.6 * sgn(cr.w)
+            let hlh = Num.hypot(hx, hy), hl = hlh == 0 ? 1 : hlh
+            hx /= hl; hy /= hl
+            let rr = cr.kind == "manta" ? 9 : cr.kind == "shark" || cr.kind == "croc" ? 7 : 5
+            for yy in -rr...rr { for xx in -rr...rr {
+                let X = Double(xx), Y = Double(yy)
+                let a = X * hx + Y * hy, b = -X * hy + Y * hx
+                var c: RGB? = nil, al = 0.82
+                switch cr.kind {
+                case "turtle":
+                    let stroke = sin(t * 2.5 + cr.ph) * 0.8, sh = (a / 2.6) * (a / 2.6) + (b / 2) * (b / 2)
+                    if sh < 1 { c = sh < 0.3 ? RGB(150, 128, 70) : Num.mod(abs(a) + abs(b), 2) < 1 ? RGB(112, 92, 50) : RGB(92, 76, 42) }
+                    else if a > 2.4 && a < 3.8 && abs(b) < 0.9 { c = RGB(140, 132, 96) }
+                    else if abs(a - 1.2 - stroke) < 0.8 && abs(b) > 1.8 && abs(b) < 3.8 { c = RGB(130, 122, 88) }
+                    else if abs(a + 2.2) < 0.6 && abs(b) > 1.2 && abs(b) < 2.4 { c = RGB(130, 122, 88) }
+                case "manta":
+                    let flap = 0.85 + 0.15 * sin(t * 2 + cr.ph), span = 8 * flap
+                    if abs(b) <= span && a <= 3 - abs(b) * 0.55 && a >= -2 - (span - abs(b)) * 0.1 && a >= -1.5 + abs(b) * 0.15 - 2 { c = (abs(b) > span - 1.2 && a > 0) ? RGB(210, 214, 220) : RGB(36, 42, 56) }
+                    if a < -2 && a > -7 && abs(b) < 0.5 { c = RGB(36, 42, 56) }
+                    if a > 2.5 && a < 4 && abs(abs(b) - 1.5) < 0.6 { c = RGB(36, 42, 56) }
+                    al = 0.7
+                case "shark":
+                    let wig = sin(t * 4 + a * 0.5 + cr.ph) * 0.6 * (a < 0 ? -a / 4 : 0)
+                    let bb = b - wig, hw = a > 0 ? 1.2 * (1 - a / 6) : 1.2 * (1 + a / 7)
+                    if a > -6 && a < 6 && abs(bb) < max(0.4, hw) { c = (a > 4.6 || a < -5) ? RGB(40, 44, 50) : RGB(104, 114, 124) }
+                    if abs(a) < 1 && abs(bb) < 3.5 && abs(bb) > 1 { c = RGB(90, 100, 110) }
+                    al = 0.55
+                case "croc":
+                    let tw = sin(t * 1.5 + a * 0.6 + cr.ph) * 0.4 * (a < 0 ? -a / 5 : 0), bb = b - tw
+                    let hw = a > 3 ? 0.8 : a > -2 ? 1.3 : max(0.3, 1.3 + (a + 2) * 0.25)
+                    if a > -7 && a < 5 && abs(bb) < hw { c = (abs(bb) < 0.5 && Num.mod(Num.round(a), 2) == 0) ? RGB(44, 52, 32) : RGB(70, 82, 50) }
+                    if a > -1 && a < 1.5 && abs(bb) > 1 && abs(bb) < 2.4 { c = RGB(62, 72, 44) }
+                    al = 0.9
+                case "ray":
+                    if a * a + b * b < 10 { c = (abs(a) + abs(b)) < 1.5 ? RGB(150, 130, 100) : RGB(118, 98, 78) }
+                    else if a < -2.5 && a > -8 && abs(b) < 0.5 { c = RGB(100, 84, 66) }
+                    al = 0.6
+                default: break
+                }
+                if let c { plotW(x + X, y + Y, c, al) }
+            } }
+        }
+        // whales: submerged bodies first
+        for w in whales {
+            let K = w.K
+            let cyc = Num.mod(t + w.ph, w.period) / w.period
+            var alpha = 0.22, fluke = false, spout = 0.0
+            if cyc < 0.3 { alpha = 1; if cyc > 0.04 && cyc < 0.2 { spout = (cyc - 0.04) / 0.16 } }
+            else if cyc < 0.4 { alpha = 1 - (cyc - 0.3) / 0.1 * 0.6 }
+            else if cyc < 0.52 { alpha = 0.22; fluke = K.fluke }
+            let x = wrapX(w.x0 + w.vx * t), cy = shoreAt(x) - w.d + sin(t * 0.2 + w.ph) * 2
+            let dir: Double = w.vx > 0 ? 1 : -1, L = K.L * w.size, Wdh = K.B * w.size
+            var yy = (cy - Wdh).rounded(.down)
+            while yy <= cy + Wdh {
+                var xx = (x - L / 2 - 1).rounded(.down)
+                while xx <= x + L / 2 + 1 {
+                    defer { xx += 1 }
+                    let uu = (xx - x) * dir, un = uu / (L / 2)
+                    if un < -1 || un > 1 { continue }
+                    let hw = Wdh / 2 * (un > 0 ? max(0, 1 - un * un).squareRoot() : max(0.15, 1 - un * un * 0.85))
+                    let v = yy - cy
+                    if abs(v) > hw { continue }
+                    var c = v < -hw * 0.35 && alpha > 0.5 ? K.hi : K.c
+                    if alpha > 0.5 {
+                        if K.mottle && Noise.hash2(xx, yy, 5) < 0.18 { c = RGB(196, 200, 198) }
+                        if K.callus && un > 0.6 && Noise.hash2(xx, yy, 6) < 0.35 { c = RGB(220, 214, 196) }
+                        if K.orca {
+                            if un > 0.25 && un < 0.55 && abs(v) > hw * 0.45 { c = RGB(236, 238, 240) }
+                            if un < 0 && un > -0.35 && abs(v) < hw * 0.5 { c = RGB(110, 116, 124) }
+                            if abs(un - 0.05) < 0.08 && abs(v) < 0.6 { c = RGB(8, 8, 10) }
+                        }
+                    }
+                    plotW(xx, yy, c, alpha)
+                    if alpha == 1 && abs(abs(v) - hw) < 0.8 && Noise.hash2(xx, yy, (t * 8).rounded(.down)) < 0.25 { plotW(xx, yy + sgn(v) * 1.5, foam, 0.7) }
+                }
+                yy += 1
+            }
+            if alpha > 0.15 {
+                var k = 0.0
+                while k < K.fin * w.size {
+                    for sg in [-1.0, 1.0] { plotW(x + (L * 0.12 - k * 0.55) * dir, cy + sg * (Wdh * 0.4 + k * 0.75), alpha > 0.5 ? K.finC : K.c, alpha > 0.5 ? 1 : alpha) }
+                    k += 0.5
+                }
+                k = 0
+                while k < 4 * w.size { for sg in [-1.0, 1.0] { plotW(x - (L / 2 + k * 0.25) * dir, cy + sg * k, K.c, alpha) }; k += 0.5 }
+            }
+            if fluke {
+                let f = (cyc - 0.4) / 0.12, size = 7 * w.size * (f < 0.5 ? 0.6 + f * 0.8 : 1), fx = x - L * 0.2 * dir, fy = cy
+                var k = 0.0
+                while k < size {
+                    for sg in [-1.0, 1.0] {
+                        var th = 0.0
+                        while th < 2 { plotW(fx - (k * 0.35 + th) * dir, fy + sg * k, th < 0.7 ? K.hi : (k > size * 0.6 && w.kind == "humpback" ? K.finC : K.c)); th += 0.7 }
+                    }
+                    k += 0.5
+                }
+                for k in 0..<3 { plotW(fx + Double(k) * dir, fy, K.c) }
+                for k in 0..<14 {
+                    let a = Noise.hash2(Double(k), (t * 10).rounded(.down), Double(Num.i32(w.d))) * 6.28, r = 2 + Noise.hash2((t * 10).rounded(.down), Double(k), 3) * size * 0.9
+                    plotW(fx + cos(a) * r, fy + sin(a) * r, foam, 0.8)
+                }
+            }
+            if spout > 0 {
+                let puffs: [Double] = K.blow == "v" || K.blow == "heart" ? [-1, 1] : [0]
+                let rr0: Double = K.blow == "small" ? 2 : 4
+                for pv in puffs {
+                    let rr = (1 + spout * rr0) * w.size * (puffs.count > 1 ? 0.7 : 1), sx = x + L * 0.3 * dir + spout * 4, sy = cy - spout * 2 + pv * rr * 0.9
+                    var y2 = -rr
+                    while y2 <= rr {
+                        var x2 = -rr
+                        while x2 <= rr {
+                            if x2 * x2 + y2 * y2 <= rr * rr && Colour.bay(Num.round(sx + x2), Num.round(sy + y2)) < (1 - spout) * 0.85 + 0.1 { plot(sx + x2, sy + y2, foam, 0.85) }
+                            x2 += 1
+                        }
+                        y2 += 1
+                    }
+                }
+            }
+            if w.breacher && cyc > 0.7 && cyc < 0.82 {
+                let f = (cyc - 0.7) / 0.12, rr = 3 + f * 12, bx = x + L * 0.6 * dir
+                var a = 0.0
+                while a < 6.28 {
+                    let j = Noise.hash2(Num.round(a * 20), (t * 8).rounded(.down), 9) * 2
+                    plotW(bx + cos(a) * (rr + j), cy + sin(a) * (rr + j) * 0.8, foam, 0.9 - f * 0.5)
+                    a += 0.6 / rr
+                }
+                if f < 0.4 {
+                    for k in 0..<30 {
+                        let a = Noise.hash2(Double(k), 1, (t * 12).rounded(.down)) * 6.28, r = Noise.hash2(1, Double(k), (t * 12).rounded(.down)) * rr * 0.8
+                        plotW(bx + cos(a) * r, cy + sin(a) * r * 0.8, foam)
+                    }
+                }
+            }
+        }
+
+        // --- structures (a fixed layer in the shader), then what moves among them ---
+        LAY = gp.mid
+        if let op = oceanPool {
+            for sw in poolSwimmers {
+                let run = op.w - 6, pp = Num.mod(t * sw.speed + sw.ph, 2 * run), xx = op.x + 3 + (pp < run ? pp : 2 * run - pp), yy = op.y + 1 + Double(sw.lane) * 3 + 1
+                plot(xx, yy, sw.cap); plot(xx + (pp < run ? -1 : 1), yy, SKIN[1])
+                if Num.mod((t * 4).rounded(.down), 2) != 0 { plot(xx + (pp < run ? -2 : 2), yy, WHITE, 0.8) }
+            }
+        }
+        // --- dolphins ---
+        if let pod = dolphinPod {
+            let cx = wrapX(pod.x0 + pod.vx * t), dir = sgn(pod.vx)
+            for k in 0..<pod.n {
+                let ox = (Noise.hash2(Double(k), 1, sd) - 0.5) * 22, oy = (Noise.hash2(Double(k), 2, sd) - 0.5) * 10
+                let cyc = Num.mod(t * 0.9 + Double(k) * 0.37 + pod.ph, 1.6) / 1.6
+                let x = cx + ox, y = shoreAt(x) - pod.d + oy
+                if cyc < 0.35 {
+                    var uu = -2.5
+                    while uu <= 2.5 { plotW(x + uu * dir, y, RGB(92, 108, 122)); uu += 0.5 }
+                    plotW(x, y - 0.5, RGB(60, 72, 84)); plotW(x - 3 * dir - dir, y, foam, 0.8)
+                } else if cyc < 0.45 { plotW(x, y, foam, 0.7) } else { plotW(x, y, RGB(40, 60, 80), 0.15) }
+            }
+        }
+        // --- pinnipeds ---
+        for m in monks {
+            let lift: Double = sin(t * 0.4) > 0.9 ? -1 : 0
+            for uu in -5...5 {
+                let w = abs(uu) < 3 ? 1.5 : abs(uu) < 5 ? 1 : 0
+                var v = -w
+                while v <= w { plot(m.x + Double(uu), m.y + v, v < 0 ? RGB(150, 148, 146) : abs(uu) < 2 && v > 0 ? RGB(176, 170, 160) : RGB(102, 102, 108)); v += 1 }
+            }
+            plot(m.x + 6, m.y + lift, RGB(92, 92, 98)); plot(m.x + 6, m.y + lift, RGB(92, 92, 98)); plot(m.x - 6, m.y - 1, RGB(80, 80, 86)); plot(m.x - 6, m.y + 1, RGB(80, 80, 86))
+            plot(m.x - 1, m.y + 2, RGB(90, 90, 96)); plot(m.x + 2, m.y - 2, RGB(90, 90, 96))
+        }
+        for pn in pinnipeds {
+            let c = pn.kind == "seal" ? RGB(118, 110, 100) : RGB(96, 70, 48), hi = pn.kind == "seal" ? RGB(160, 152, 140) : RGB(140, 104, 72)
+            if pn.on == "water" {
+                let x = pn.x + sin(t * 0.3 + pn.ph) * 4, y = pn.y + cos(t * 0.4 + pn.ph) * 2
+                if sin(t * 0.7 + pn.ph) > -0.3 { plotW(x, y, c); plotW(x + 1, y, hi); plotW(x - 1, y + 1, foam, 0.6); plotW(x + 1, y + 1, foam, 0.6) }
+                continue
+            }
+            let lift: Double = sin(t * 0.5 + pn.ph) > 0.85 ? -1 : 0
+            for uu in -3...3 { let w = abs(uu) < 2 ? 1 : 0; for v in -w...w { plot(pn.x + Double(uu) * pn.dir, pn.y + Double(v), v < 0 ? hi : c) } }
+            plot(pn.x + 4 * pn.dir, pn.y + lift, c); plot(pn.x - 4 * pn.dir, pn.y - 1, Colour.mix(c, BLACK, 0.2)); plot(pn.x - 4 * pn.dir, pn.y + 1, Colour.mix(c, BLACK, 0.2))
+        }
+        // --- swimmers, snorkelers, surfers ---
+        let crowdV = live.crowd
+        func visible(_ v: Double) -> Bool { v < crowdV }
+        for sn in snorkelers where visible(sn.vis) {
+            let x = sn.x + sin(t * 0.15 + sn.ph) * 4 + t * sn.drift * 0.05, y = sn.y + cos(t * 0.12 + sn.ph) * 2, kick: Double = sin(t * 6 + sn.ph) > 0 ? 1 : 0
+            plotW(x, y + 1, sn.suit, 0.75); plotW(x, y + 2, sn.suit, 0.75); plotW(x - 1, y + 1, sn.skin, 0.6); plotW(x + 1, y + 1, sn.skin, 0.6)
+            plotW(x - kick, y + 3, sn.skin, 0.6); plotW(x + 1 - kick, y + 3, sn.skin, 0.6); plotW(x - kick, y + 4, RGB(20, 22, 30), 0.8); plotW(x + 1 - kick, y + 4, RGB(20, 22, 30), 0.8)
+            plotW(x, y, RGB(52, 120, 200)); plotW(x + 1, y - 1, RGB(250, 210, 40))
+            if sin(t * 6 + sn.ph) > 0.7 { plotW(x, y + 5, foam, 0.7) }
+        }
+        for sw in swimmers where visible(sw.vis) {
+            let x = sw.x + sin(t * 0.3 + sw.ph) * 3, y = sw.y + sin(t * 0.9 + sw.ph) * 1.2
+            if let bd = sw.board {
+                for yy in 0..<4 { for xx in 0..<3 { plotW(x - 1 + Double(xx), y + Double(yy), bd) } }
+                plotW(x, y + 1, sw.skin); plotW(x, y + 2, sw.skin, 0.8)
+            } else { plotW(x, y + 1, sw.skin, 0.35); plotW(x, y + 2, sw.skin, 0.2) }
+            plotW(x, y, sw.hair)
+            let fr = Num.mod((t * 2 + sw.ph).rounded(.down), 2) != 0
+            if sw.board == nil { plotW(x + (fr ? -1 : 1), y - 1, sw.skin); plotW(x + (fr ? -2 : 2), y - 1, foam, 0.8) }
+        }
+        for sf in surfers where !(sf.vis > live.surfers) {
+            if sf.ride {
+                let x = wrapX(sf.x0 + sf.speed * (t + sf.ph))
+                let xi = Int(Colour.clamp(Num.round(x), 0, Wd - 1))
+                let pos0 = t * waveV + Double(breakN[xi]) * 6
+                var dc = Num.modP(-pos0, waveP)
+                while dc < surfZone * 0.45 { dc += waveP }
+                if dc > surfZone { continue }
+                let y = Double(shore[xi]) - dc + 0.5, dir = sgn(sf.speed)
+                for uu in -3...3 { plotW(x + Double(uu) * dir, y, uu == 3 ? Colour.mix(sf.board, WHITE, 0.4) : sf.board) }
+                plotW(x, y - 1, sf.suit); plotW(x + dir, y - 1, sf.skin); plotW(x - dir, y - 1, sf.skin); plotW(x, y - 2, sf.hair)
+                for k in 1..<6 { plotW(x - Double(3 + k) * dir, y + (Noise.hash2(Double(k), (t * 10).rounded(.down), 2) - 0.5) * 2, foam, 0.9) }
+            } else {
+                let x = sf.x0 + sin(t * 0.2 + sf.ph) * 6, d = surfZone + 4 + sin(t * 0.13 + sf.ph) * 4, xi = Int(Colour.clamp(Num.round(x), 0, Wd - 1)), y = Double(shore[xi]) - d
+                for v in 0..<6 { plotW(x, y + Double(v), v == 0 ? Colour.mix(sf.board, WHITE, 0.4) : sf.board) }
+                plotW(x, y + 1, sf.hair); plotW(x, y + 2, sf.suit); plotW(x, y + 3, sf.suit)
+                let arm = Num.mod((t * 3 + sf.ph).rounded(.down), 2) != 0
+                plotW(x + (arm ? -1 : 1), y + 2, sf.skin); plotW(x + (arm ? -2 : 2), y + 3, foam, 0.6)
+            }
+        }
+        for pg in penguins where pg.swim {
+            let x = pg.x + sin(t * 0.6 + pg.ph) * 10, y = pg.y + cos(t * 0.5 + pg.ph) * 3
+            plotW(x, y, RGB(20, 22, 28)); plotW(x + 1, y, RGB(230, 230, 226)); plotW(x - 1, y, foam, 0.6); plotW(x - 2, y, foam, 0.4)
+        }
+
+        // --- boats ---
+        func drawShape(_ cx: Double, _ cy: Double, _ ang: Double, _ rad: Double, _ onWater: Bool, _ colorAt: (Double, Double) -> RGB?) {
+            let ca = cos(ang), sa = sin(ang)
+            var yy = (cy - rad).rounded(.down)
+            while yy <= cy + rad {
+                var xx = (cx - rad).rounded(.down)
+                while xx <= cx + rad {
+                    let dx = xx - cx, dy = yy - cy, uu = dx * ca + dy * sa, v = -dx * sa + dy * ca
+                    if let c = colorAt(uu, v) { if onWater { plotW(xx, yy, c) } else { plot(xx, yy, c) } }
+                    xx += 1
+                }
+                yy += 1
+            }
+        }
+        func hullW(_ uu: Double, _ L: Double, _ Bm: Double, _ bow: Double = 0.45) -> Double {
+            let un = uu / (L / 2)
+            if un < -1 || un > 1 { return -1 }
+            let q = (un - bow) / (1 - bow)
+            return Bm / 2 * (un > bow ? max(0, 1 - q * q).squareRoot() : (un < -0.9 ? 0.85 : 1))
+        }
+        func wake(_ x: Double, _ y: Double, _ ang: Double, _ L: Double, _ spread: Double = 0.28, _ len: Double = 26) {
+            let ca = cos(ang), sa = sin(ang)
+            for sg in [-1.0, 1.0] {
+                var k = 0.0
+                while k < len {
+                    if Noise.hash2(Num.round(k * 3), (t * 6).rounded(.down), sg + 7) < 0.55 {
+                        let uu = -L / 2 - k, v = sg * (1.5 + k * spread)
+                        plotW(x + uu * ca - v * sa, y + uu * sa + v * ca, foam, 0.8 * (1 - k / len))
+                    }
+                    k += 0.7
+                }
+            }
+            for k in 0..<8 {
+                let uu = -L / 2 - Noise.hash2(Double(k), (t * 8).rounded(.down), 5) * 6, v = (Noise.hash2((t * 8).rounded(.down), Double(k), 6) - 0.5) * 2
+                plotW(x + uu * ca - v * sa, y + uu * sa + v * ca, foam, 0.7)
+            }
+        }
+        var navLights: [(Double, Double, String)] = []
+        for b in boats {
+            if b.skip { continue }
+            if !b.anchored {
+                // boats keep a daily schedule; they only appear or leave while off screen
+                let bx = wrapX(b.x0 + b.vx * t), offscreen = bx < -30 || bx > Wd + 30, want = boatActive(b.type, live.hour)
+                if b.on == nil || offscreen { b.on = want }
+                if b.on != true { continue }
+            }
+            var x: Double, y: Double, ang = b.ang, moving = false
+            if b.anchored {
+                x = b.x; y = b.y + (b.beached ? 0 : sin(t * 1.2 + b.ph) * 0.3)
+                if !b.beached { ang = b.ang + sin(t * 0.3 + b.ph) * 0.05 }
+            } else { x = wrapX(b.x0 + b.vx * t); y = shoreAt(x) - b.d; moving = true }
+            let ty = b.type, onW = !b.beached
+            if moving && ty != "seaplane" {
+                wake(x, y, ang, BOATLEN[ty] ?? 10, ty == "jetski" || ty == "rib" ? 0.4 : 0.28, ty == "yacht" || ty == "ship" ? 34 : ty == "jetski" ? 18 : 22)
+            }
+            if !moving && !b.beached && Noise.hash2((t * 2).rounded(.down), Double(Num.i32(b.ph * 100)), 1) < 0.3 {
+                let L = BOATLEN[ty] ?? 10
+                plotW(x + cos(ang) * L / 2, y + sin(ang) * L / 2, foam, 0.5)
+            }
+            let rad = (BOATLEN[ty] ?? 12) / 2 + 8
+            let people = b.people
+            var fn: ((Double, Double) -> RGB?)? = nil
+            switch ty {
+            case "sailboat":
+                let L = 18.0, Bm = 5.0
+                fn = { u, v in
+                    if moving && u < L * 0.15 && u > L * 0.15 - L * 0.6 && v >= -0.3 && v <= (L * 0.15 - u) * 0.2 + 0.4 { return v > (L * 0.15 - u) * 0.2 - 0.6 ? RGB(212, 206, 194) : RGB(252, 250, 242) }
+                    let hw = hullW(u, L, Bm); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(v) > hw - 1 { return v > 0 ? RGB(206, 210, 216) : RGB(246, 246, 242) }
+                    if u > -L * 0.42 && u < -L * 0.2 { return RGB(120, 92, 64) }
+                    if u > -L * 0.18 && u < L * 0.1 && abs(v) < hw - 1.4 { return abs(u) < 0.6 ? RGB(70, 90, 110) : RGB(238, 238, 234) }
+                    if abs(u - L * 0.15) < 0.6 && abs(v) < 0.6 { return RGB(80, 80, 80) }
+                    return RGB(198, 158, 108)
+                }
+            case "yacht":
+                let L = 30.0, Bm = 8.0
+                fn = { u, v in
+                    let hw = hullW(u, L, Bm, 0.35); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(v) > hw - 1 { return v > 0 ? RGB(200, 204, 212) : RGB(248, 248, 246) }
+                    if u > -L * 0.38 && u < L * 0.18 && abs(v) < hw - 1.5 {
+                        if u > L * 0.08 { return RGB(40, 52, 66) }
+                        if u < -L * 0.25 { return abs(v) < 1 ? RGB(60, 120, 180) : RGB(236, 236, 232) }
+                        return abs(v) < hw - 2.5 ? RGB(228, 230, 232) : RGB(190, 196, 204)
+                    }
+                    if u <= -L * 0.38 { return RGB(190, 150, 104) }
+                    return RGB(206, 168, 118)
+                }
+            case "catamaran":
+                let L = 32.0, off = 4.0
+                fn = { u, v in
+                    if moving && u < 0 && u > -L * 0.55 && v <= 0.3 && v >= -((-u) * 0.16) - 0.4 { return v < -((-u) * 0.16) + 0.6 ? RGB(214, 208, 196) : RGB(252, 250, 242) }
+                    for sg in [-1.0, 1.0] { let hw = hullW(u, L, 2.6, 0.6); if hw >= 0 && abs(v - sg * off) <= hw { return (v - sg * off) > hw * 0.3 ? RGB(200, 204, 210) : RGB(246, 246, 242) } }
+                    if abs(u) > L / 2 || abs(v) >= off { return nil }
+                    if u > 0 && u < L * 0.38 { return Num.mod(Num.round(u) + Num.round(v), 2) != 0 ? RGB(70, 82, 92) : RGB(110, 124, 134) }
+                    if u <= 0 && u > -L * 0.42 {
+                        let k = Num.round(u * 0.8) + Num.round(v)
+                        return (abs(v) < off - 1 && abs(u + L * 0.2) < L * 0.18 && Num.mod(k, 5) == 0) ? people[Int(Num.mod(abs(k), Double(people.count)))] : RGB(234, 230, 222)
+                    }
+                    return nil
+                }
+            case "canoe":
+                let L = 28.0, ama = -6.0
+                fn = { u, v in
+                    let un = u / (L / 2)
+                    if abs(un) <= 1 {
+                        let tp = 1 - un * un * un * un
+                        if abs(v) <= tp * 1.2 {
+                            for k in 0..<6 {
+                                let pu = -L * 0.36 + Double(k) * L * 0.144
+                                if abs(u - pu) < 0.6 && abs(v) < 0.6 { return HAIR[k % HAIR.count] }
+                                if abs(u - pu + 1) < 0.6 && abs(v) < 0.6 { return people[k % people.count] }
+                            }
+                            return v < -0.4 * tp ? RGB(201, 162, 90) : RGB(138, 58, 38)
+                        }
+                    }
+                    if abs(v - ama) < 0.6 && abs(u) < L * 0.3 { return RGB(233, 217, 176) }
+                    if (abs(u - L * 0.18) < 0.5 || abs(u + L * 0.18) < 0.5) && v >= ama && v <= 0 { return RGB(107, 74, 46) }
+                    return nil
+                }
+                if moving && sin(t * 5) > 0.4 {
+                    for k in 0..<6 { let pu = -L * 0.36 + Double(k) * L * 0.144 - sin(t * 5) * 2; plotW(x + pu * cos(ang) - 2 * sin(ang), y + pu * sin(ang) + 2 * cos(ang), foam, 0.85) }
+                }
+            case "longtail":
+                let L = 24.0, Bm = 3.6
+                fn = { u, v in
+                    if u < -L / 2 && u > -L / 2 - 6 && abs(v) < 0.6 { return RGB(60, 60, 60) }
+                    let hw = hullW(u, L, Bm, 0.3)
+                    if hw < 0 || abs(v) > hw {
+                        if u > L / 2 - 1 && u < L / 2 + 2 && abs(v) < 1.5 && Noise.hash2(Num.round(u), Num.round(v), (t * 6).rounded(.down)) < 0.6 {
+                            return [b.c1, b.c2, RGB(250, 220, 60)][Int((Noise.hash2(Num.round(u), Num.round(v), 2) * 3).rounded(.down))]
+                        }
+                        return nil
+                    }
+                    if u > -L * 0.25 && u < L * 0.15 { return Num.mod(Num.round(u), 3) == 0 ? Colour.mix(b.c3, BLACK, 0.2) : b.c3 }
+                    return abs(v) > hw - 1 ? RGB(120, 82, 50) : RGB(160, 116, 72)
+                }
+                if moving { for k in 0..<6 { plotW(x - (L / 2 + 6 + Double(k)) * cos(ang) + (Noise.hash2(Double(k), (t * 10).rounded(.down), 1) - 0.5) * 2, y - (L / 2 + 6 + Double(k)) * sin(ang), foam, 0.8) } }
+            case "panga":
+                let L = 16.0, Bm = 5.0
+                fn = { u, v in
+                    if u < -L / 2 && u > -L / 2 - 2 && abs(v) < 1 { return RGB(40, 40, 44) }
+                    let hw = hullW(u, L, Bm, 0.4); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(v) > hw - 1 { return RGB(60, 110, 180) }
+                    if Num.mod(abs(u), 4) < 0.7 { return RGB(230, 230, 226) }
+                    if abs(u + L * 0.3) < 0.8 && abs(v) < 0.8 { return b.skin }
+                    if abs(u + L * 0.3 + 1) < 0.8 && abs(v) < 0.8 { return people[0] }
+                    return RGB(180, 214, 226)
+                }
+            case "caique":
+                let L = 14.0, Bm = 5.0
+                fn = { u, v in
+                    let hw = hullW(u, L, Bm, 0.35); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(v) > hw - 1 { return [b.c1, RGB(44, 96, 182), RGB(200, 50, 40)][Int(Num.mod(b.ph * 10, 3).rounded(.down))] }
+                    if u < -L * 0.15 && u > -L * 0.45 && abs(v) < hw - 1.2 { return RGB(244, 242, 236) }
+                    return RGB(196, 150, 96)
+                }
+            case "dhoni":
+                let L = 26.0, Bm = 6.0
+                fn = { u, v in
+                    if u > L / 2 && u < L / 2 + 4 && abs(v) < 0.5 { return RGB(130, 90, 50) }
+                    let hw = hullW(u, L, Bm, 0.4); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(v) > hw - 1 { return RGB(118, 80, 46) }
+                    if u > -L * 0.4 && u < L * 0.25 { return abs(v) < 0.6 ? RGB(220, 216, 206) : RGB(246, 244, 238) }
+                    return RGB(168, 124, 78)
+                }
+            case "rowboat":
+                let L = 9.0, Bm = 4.0
+                fn = { u, v in
+                    let hw = hullW(u, L, Bm, 0.3)
+                    if hw < 0 || abs(v) > hw {
+                        if abs(u) < 0.6 && abs(v) < hw + 4 && abs(v) > hw && sin(t * 2 + b.ph) > 0 { return RGB(150, 110, 70) }
+                        return nil
+                    }
+                    if abs(v) > hw - 1 { return b.c1 * 0.8 }
+                    if abs(u) < 0.6 && abs(v) < 0.6 { return b.skin }
+                    return RGB(176, 132, 86)
+                }
+            case "kayak":
+                let L = 9.0, Bm = 2.2
+                let pside: Double = Num.mod((t * 1.2 + b.ph).rounded(.down), 2) != 0 ? 1 : -1
+                fn = { u, v in
+                    if abs(u) < 0.7 && v * pside > 1 && v * pside < 4 { return RGB(50, 50, 50) }
+                    let hw = hullW(u, L, Bm, 0.2); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(u) < 0.7 { return b.skin }
+                    if abs(u + 1) < 0.7 { return people[0] }
+                    return b.c1
+                }
+                if moving { plotW(x - pside * 3.5 * sin(ang), y + pside * 3.5 * cos(ang), foam, 0.8) }
+            case "sup":
+                let L = 12.0, Bm = 2.6
+                let side: Double = Num.mod((t * 0.9 + b.ph).rounded(.down), 2) != 0 ? 1 : -1
+                fn = { u, v in
+                    if abs(u - 0.5) < 0.6 && v * side > 1 && v * side < 4 { return RGB(60, 50, 40) }
+                    let hw = hullW(u, L, Bm, 0.3); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(u) < 0.8 && abs(v) < 1 { return abs(v) < 0.5 && u > 0 ? RGB(40, 30, 25) : people[0] }
+                    return abs(v) < 0.5 ? b.c1 : RGB(246, 246, 240)
+                }
+            case "jetski":
+                let L = 6.0, Bm = 3.0
+                fn = { u, v in
+                    let hw = hullW(u, L, Bm, 0.3); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(u) < 0.8 && abs(v) < 0.8 { return people[0] }
+                    return u > 1 ? b.c1 : RGB(240, 240, 236)
+                }
+                if moving {
+                    for k in 0..<14 {
+                        let K = Double(k)
+                        plotW(x - (4 + K) * cos(ang) + (Noise.hash2(K, (t * 12).rounded(.down), 3) - 0.5) * K * 0.3, y - (4 + K) * sin(ang) + (Noise.hash2((t * 12).rounded(.down), K, 4) - 0.5) * K * 0.3, foam, 0.9)
+                    }
+                }
+            case "rib":
+                let L = 8.0, Bm = 4.0
+                fn = { u, v in
+                    let hw = hullW(u, L, Bm, 0.3); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(v) > hw - 1 || u > L / 2 - 1.5 { return RGB(232, 90, 40) }
+                    if abs(u) < 0.8 && abs(v) < 0.8 { return RGB(242, 200, 64) }
+                    return RGB(50, 52, 58)
+                }
+            case "trawler":
+                let L = 22.0, Bm = 7.0
+                fn = { u, v in
+                    if abs(u) < 0.6 && abs(v) < 10 && abs(v) > Bm / 2 { return RGB(70, 70, 70) }
+                    let hw = hullW(u, L, Bm, 0.4); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(v) > hw - 1 { return RGB(40, 70, 120) }
+                    if u > -L * 0.05 && u < L * 0.25 && abs(v) < hw - 1.2 { return u > L * 0.18 ? RGB(40, 50, 60) : RGB(240, 240, 236) }
+                    return RGB(150, 150, 140)
+                }
+            case "ship":
+                let L = 60.0, Bm = 13.0
+                fn = { u, v in
+                    let hw = hullW(u, L, Bm, 0.55); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(v) > hw - 1.2 { return RGB(150, 40, 34) }
+                    if u > -L * 0.42 && u < L * 0.05 && abs(v) < hw - 2 {
+                        if u > -L * 0.02 { return RGB(40, 50, 62) }
+                        return (Num.mod(Num.round(u), 4) == 0 && abs(v) > hw - 3.5) ? RGB(60, 70, 84) : RGB(238, 238, 234)
+                    }
+                    if u > L * 0.05 && u < L * 0.4 && abs(v) < 1 { return RGB(200, 200, 196) }
+                    return RGB(74, 84, 96)
+                }
+            case "zodiac":
+                let L = 8.0, Bm = 4.0
+                fn = { u, v in
+                    let hw = hullW(u, L, Bm, 0.3); if hw < 0 || abs(v) > hw { return nil }
+                    if abs(v) > hw - 1 || u > L / 2 - 1.5 { return RGB(70, 72, 78) }
+                    if abs(u) < 2.5 && abs(v) < 1 { return Num.mod(Num.round(u), 2) != 0 ? RGB(240, 110, 40) : RGB(230, 90, 30) }
+                    return RGB(40, 42, 46)
+                }
+            case "seaplane", "seaplaneDock":
+                let L = 20.0
+                fn = { u, v in
+                    if abs(u - L * 0.1) < 1.6 && abs(v) < 13 { return abs(v) > 11 ? RGB(200, 50, 40) : RGB(244, 244, 240) }
+                    if abs(u + L * 0.42) < 1 && abs(v) < 4 { return RGB(244, 244, 240) }
+                    if abs(u) <= L / 2 && abs(v) < 1.3 * (u > L * 0.4 ? (L / 2 - u) / (L * 0.1) : 1) { return abs(v) < 0.5 ? RGB(44, 96, 182) : RGB(240, 240, 236) }
+                    if abs(u) < L * 0.4 && abs(abs(v) - 4) < 0.8 { return RGB(200, 204, 210) }
+                    if u > L / 2 && u < L / 2 + 1.5 && abs(v) < 3 && moving { return Colour.bay(Num.round(u * 3), Num.round(v * 3) + (t * 20).rounded(.down)) < 0.4 ? RGB(160, 160, 160) : nil }
+                    return nil
+                }
+            case "windsurf":
+                let L = 8.0, lean = 2.5 + sin(t * 1.3 + b.ph) * 0.6
+                fn = { u, v in
+                    let sv = v * sgn(b.vx == 0 ? 1 : b.vx)
+                    if u > -2.5 && u < 2.5 && sv < -0.4 && sv > -lean - 3 + abs(u) * 0.9 { return abs(u) < 0.6 ? RGB(40, 40, 44) : (u > 0 ? b.c1 : Colour.mix(b.c1, WHITE, 0.4)) }
+                    if abs(u + 0.5) < 0.7 && abs(sv) < 0.6 { return b.skin }
+                    if abs(u - 0.5) < 0.6 && abs(sv) < 0.6 { return b.people[0] }
+                    let hw = hullW(u, L, 2, 0.3); if hw < 0 || abs(v) > hw { return nil }
+                    return RGB(246, 246, 242)
+                }
+                if moving { for k in 0..<8 { let K = Double(k); plotW(x - (4 + K) * cos(ang) + (Noise.hash2(K, (t * 10).rounded(.down), 5) - 0.5) * 1.5, y - (4 + K) * sin(ang), foam, 0.8) } }
+            case "kitesurf":
+                let L = 5.0
+                fn = { u, v in
+                    if abs(u) < 0.7 && abs(v) < 0.7 { return b.skin }
+                    if abs(u + 1) < 0.6 && abs(v) < 0.6 { return b.people[0] }
+                    let hw = hullW(u, L, 1.6, 0.3); if hw < 0 || abs(v) > hw { return nil }
+                    return b.c2
+                }
+                if moving { for k in 0..<10 { let K = Double(k); plotW(x - (3 + K) * cos(ang) + (Noise.hash2(K, (t * 12).rounded(.down), 6) - 0.5) * K * 0.25, y - (3 + K) * sin(ang), foam, 0.85) } }
+                // the kite flies up-wind and ahead, on two lines
+                let kx = x + cos(ang) * 10 + sin(t * 0.8 + b.ph) * 3, ky = y - 22 + cos(t * 0.6 + b.ph) * 2
+                for j in 1..<14 { plot(x + (kx - x) * Double(j) / 14, y + (ky - y) * Double(j) / 14, RGB(230, 230, 230), 0.35) }
+                for a in -4...4 {
+                    let yy = ky + Double(a * a) * 0.18
+                    plot(kx + Double(a), yy, abs(a) > 2 ? b.c1 : Colour.mix(b.c1, WHITE, 0.3)); plot(kx + Double(a), yy - 1, Colour.mix(b.c1, BLACK, 0.2))
+                }
+                plot(kx + SVd.x * 8, ky + SVd.y * 8 + 22, SHADOW, 0.2)
+            default: break
+            }
+            guard let f = fn else { continue }
+            drawShape(x, y, ang, rad, onW, f)
+            if lightsOn && !b.beached { let L = BOATLEN[ty] ?? 10; navLights.append((x + cos(ang) * L * 0.35, y + sin(ang) * L * 0.35, ty)) }
+        }
+
+        // --- land life ---
+        let carVis = Colour.clamp(0.2 + live.crowd, 0.15, 1)
+        for ci in 0..<cars.count {
+            carState[ci].on = false
+            let car = cars[ci]
+            if car.vis > carVis { continue }
+            let ln = lanes[car.lane], s = Num.modP(car.s0 + car.v * t, ln.L)
+            var k = 1
+            while k < ln.cum.count - 1 && ln.cum[k] < s { k += 1 }
+            let a = ln.pts[k - 1], b2 = ln.pts[k], sl0 = ln.cum[k] - ln.cum[k - 1], sl = sl0 == 0 ? 1 : sl0, f = (s - ln.cum[k - 1]) / sl
+            let x = a.x + (b2.x - a.x) * f, y = a.y + (b2.y - a.y) * f, ux = (b2.x - a.x) / sl, uy = (b2.y - a.y) / sl
+            if x < -6 || y < -6 || x > Wd + 6 || y > Hd + 6 { continue }
+            var uu = -3.0
+            while uu <= 3 { plot(x + ux * uu + 1, y + uy * uu + 1, SHADOW, 0.25 * AMT / 0.4); uu += 0.5 }
+            uu = -3
+            while uu <= 3 {
+                var v = -1.2
+                while v <= 1.2 {
+                    var c = car.c
+                    if uu > 0.8 && uu < 1.9 { c = RGB(44, 54, 68) } else if uu < -1.7 && uu > -2.6 { c = RGB(58, 68, 82) } else if abs(v) < 0.4 && uu > -1.7 && uu <= 0.8 { c = Colour.mix(car.c, WHITE, 0.14) }
+                    plot(x + ux * uu - uy * v, y + uy * uu + ux * v, c)
+                    v += 0.6
+                }
+                uu += 0.5
+            }
+            carState[ci] = (true, x, y, ux, uy)
+        }
+        for sp in strollers where !(sp.vis > live.walkers) {
+            let wy = walkways[sp.way], s0 = Num.mod(sp.s0 + sp.v * t, 2 * wy.L), s = s0 < wy.L ? s0 : 2 * wy.L - s0
+            var k = 1
+            while k < wy.cum.count - 1 && wy.cum[k] < s { k += 1 }
+            let a = wy.pts[k - 1], b2 = wy.pts[k], sl0 = wy.cum[k] - wy.cum[k - 1], sl = sl0 == 0 ? 1 : sl0, f = (s - wy.cum[k - 1]) / sl
+            let x = a.x + (b2.x - a.x) * f, y = a.y + (b2.y - a.y) * f
+            if x < 0 || y < 0 || x >= Wd || y >= Hd { continue }
+            let step = Num.mod((t * 4 + sp.s0).rounded(.down), 2) != 0
+            plot(x, y - 1, sp.hair); plot(x, y, sp.shirt); plot(x + (step ? -1 : 1), y, sp.skin, 0.8); plot(x, y + 1, sp.skin, step ? 1 : 0.6)
+        }
+        for tb in baskers {
+            let ca = cos(tb.ang), sa = sin(tb.ang), breath = sin(t * 0.25 + tb.ph) > 0.92 ? 0.6 : 0
+            for yy in -5...5 { for xx in -5...5 {
+                let a = Double(xx) * ca + Double(yy) * sa, b2 = -Double(xx) * sa + Double(yy) * ca, sh = (a / 2.8) * (a / 2.8) + (b2 / 2.2) * (b2 / 2.2)
+                var c: RGB? = nil
+                if sh < 1 { c = sh < 0.25 ? RGB(150, 128, 78) : Num.mod(Num.round(a) + Num.round(b2), 2) != 0 ? RGB(116, 96, 58) : RGB(96, 80, 48) }
+                else if a > 2.5 && a < 4.2 + breath && abs(b2) < 0.9 { c = RGB(150, 142, 108) }
+                else if a > 0.3 && a < 1.8 && abs(b2) > 2 && abs(b2) < 3.8 { c = RGB(128, 120, 90) }
+                else if a > -3.2 && a < -2 && abs(b2) > 1 && abs(b2) < 2.3 { c = RGB(128, 120, 90) }
+                if let c { plot(tb.x + Double(xx), tb.y + Double(yy), c) }
+            } }
+            if let fans = tb.fans, visible(fans.5) {
+                let fx = tb.x + 7, fy = tb.y + 4
+                plot(fx, fy, fans.2); plot(fx, fy + 1, fans.0); plot(fx + 3, fy + 1, HAIR[0]); plot(fx + 3, fy + 2, fans.3)
+            }
+        }
+        for cp in camps {
+            for (k, p) in cp.ppl.enumerated() where visible(p.3) {
+                let px = cp.x + [-2.0, 9, 3][k], py = cp.y + [3.0, 5, 9][k]
+                plot(px, py, p.2); plot(px, py + 1, p.1); plot(px, py + 2, p.0)
+            }
+            if visible(0.3) {
+                plot(cp.x + 9, cp.y + 1, cp.cooler); plot(cp.x + 10, cp.y + 1, cp.cooler)
+                plot(cp.x + 9, cp.y + 2, Colour.mix(cp.cooler, BLACK, 0.2)); plot(cp.x + 10, cp.y + 2, Colour.mix(cp.cooler, BLACK, 0.2))
+            }
+        }
+        for tr in trucks {
+            for (k, p) in tr.q.enumerated() where visible(p.3) && !night {
+                let px = tr.x + 7, py = tr.y + 4 + Double(k) * 2 + (k > 1 ? 1 : 0)
+                plot(px, py, p.2); plot(px + 1, py, p.1)
+            }
+            if visible(0.4) { plot(tr.x + 8, tr.y + 8, tr.q[0].0); plot(tr.x + 11, tr.y + 12, tr.q[1].1) }
+        }
+        for ck in chickens where !night {
+            let peck: Double = sin(t * 3 + ck.ph) > 0.6 ? 1 : 0, x = ck.x + sin(t * 0.25 + ck.ph) * 3, y = ck.y + cos(t * 0.2 + ck.ph) * 2
+            plot(x, y, ck.c); plot(x + 1, y, ck.c); plot(x - 1, y - 1, Colour.mix(ck.c, BLACK, 0.4)); plot(x + 2, y + peck, RGB(214, 40, 36))
+        }
+        for wk in walkers where !(wk.vis > live.walkers) {
+            let x = wrapX(wk.x0 + wk.vx * t), xi = Num.round(x)
+            if xi < 0 || xi >= Wd { continue }
+            let y = wk.path ? wk.y : Double(shore[Int(xi)]) + wk.off, yi = Num.round(y)
+            if yi < 0 || yi >= Hd { continue }
+            if !wk.path && T[Int(yi) * W + Int(xi)] != 1 { continue }
+            let step = Num.mod((t * 4 + wk.x0).rounded(.down), 2) != 0
+            plot(x, y, wk.hair); plot(x - 1, y + 1, wk.skin); plot(x, y + 1, wk.shirt); plot(x + 1, y + 1, wk.skin); plot(x + (step ? -0.5 : 0.5), y + 2, wk.skin)
+            if let dog = wk.dog {
+                let dx = x - sgn(wk.vx) * 5 + sin(t * 3 + wk.x0) * 1.5
+                plot(dx, y + 2, dog); plot(dx + 1, y + 2, dog); plot(dx + sgn(wk.vx), y + 1, dog)
+            }
+        }
+        for cb in crabs {
+            let x = cb.x + sin(t * 0.8 + cb.ph) * 3, xi = Int(Colour.clamp(Num.round(x), 0, Wd - 1)), y = Double(shore[xi]) + cb.off
+            let ri = Int(Num.round(y)) * W + xi
+            if ri < 0 || ri >= N || T[ri] != 1 { continue }
+            if sin(t * 0.3 + cb.ph) > -0.2 { plot(x, y, cb.c); plot(x + 1, y, cb.c) }
+        }
+        for pg in penguins where !pg.swim {
+            let x = pg.x + sin(t * 0.2 + pg.ph) * 3 * pg.vx, y = pg.y, w = Num.mod((t * 5 + pg.ph).rounded(.down), 2) != 0
+            let xi = Int(Colour.clamp(Num.round(x), 0, Wd - 1)), yi = Int(Colour.clamp(Num.round(y), 0, Hd - 1))
+            if T[yi * W + xi] == 0 { continue }
+            plot(x, y, RGB(20, 22, 28)); plot(x, y + 1, RGB(20, 22, 28)); plot(x + 1, y, RGB(236, 236, 232)); plot(x + (w ? 1 : 0), y + 2, RGB(60, 60, 60))
+        }
+        for tt in tortoises {
+            let x = tt.x + sin(t * 0.05 + tt.ph) * 6, y = tt.y
+            for yy in -2...2 { for xx in -3...3 where Double(xx * xx) / 9 + Double(yy * yy) / 4 <= 1.1 {
+                plot(x + Double(xx), y + Double(yy), (abs(xx) + abs(yy)) % 2 != 0 ? RGB(92, 80, 60) : RGB(120, 104, 78))
+            } }
+            plot(x + 4, y, RGB(130, 124, 108))
+        }
+        if let v = volley {
+            for yy in 0..<12 { plot(v.x + 13, v.y + Double(yy), RGB(240, 240, 236)) }
+            plot(v.x + 13, v.y - 1, RGB(80, 80, 80)); plot(v.x + 13, v.y + 12, RGB(80, 80, 80))
+            let pos: [(Double, Double)] = [(4, 3), (6, 8), (20, 4), (22, 9)]
+            for (k, p) in pos.enumerated() {
+                let hop: Double = sin(t * 4 + Double(k)) > 0.7 ? -1 : 0
+                plot(v.x + p.0, v.y + p.1 + hop, k < 2 ? v.cols[0] : v.cols[1]); plot(v.x + p.0, v.y + p.1 - 1 + hop, HAIR[k])
+            }
+            let bp = (sin(t * 1.5) + 1) / 2, bx = v.x + 5 + bp * 16, by = v.y + 6 - sin(bp * Double.pi) * 5
+            plot(bx, by, RGB(250, 250, 240)); plot(bx + 2, by + 6, SHADOW, 0.3)
+        }
+        for f in flags {
+            let fl = Num.mod((t * 6).rounded(.down), 2)
+            plot(f.x + 1, f.y - 1 + fl * 0, RGB(214, 58, 48)); plot(f.x + 2, f.y - 1, RGB(214, 58, 48)); plot(f.x + 1, f.y, RGB(242, 200, 64)); plot(f.x + 2 + fl, f.y, RGB(242, 200, 64))
+        }
+
+        // --- canopy (a fixed layer in the shader); palm crowns from the shader's atlas: just each palm's pose ---
+        LAY = gp.top
+        for p in 0..<palms.count {
+            let st = Int(Num.round(sin(t * 1.1 + palms[p].ph) * 3)) + 3
+            if p < gp.palmCapacity { gp.palms[p] = UInt8(st) }
+            else {
+                let (ids, cols) = palmSprite(palms[p], st)
+                for k in 0..<ids.count { LAY.set(ids[k], cols[k]) }
+                plot(palms[p].x, palms[p].y, RGB(120, 86, 46)); plot(palms[p].x + 1, palms[p].y, RGB(96, 70, 40))
+            }
+        }
+        // --- air: canopies & kites & birds ---
+        if !night {
+            for ch in chutes {
+                let f = Num.mod(t + ch.ph, ch.per) / ch.per
+                if f > 0.85 { continue }
+                let x = ch.x0 + ch.drift * f * 20 + sin(t * 0.3 + ch.ph) * 2, y = -6 + f * Hd * 0.7
+                for a in -4...4 { for r in 0..<2 { plot(x + Double(a), y + Double(r) + Double(abs(a)) * 0.1, (a + 4) % 3 == 0 ? ch.c[1] : ch.c[0]) } }
+                for j in 1..<4 { let J = Double(j); plot(x - 3 + J * 0.8, y + 2 + J, RGB(220, 220, 220), 0.4); plot(x + 3 - J * 0.8, y + 2 + J, RGB(220, 220, 220), 0.4) }
+                plot(x, y + 6, RGB(30, 30, 34)); plot(x + SVd.x * 10, y + SVd.y * 10 + 40, SHADOW, 0.2)
+            }
+        }
+        for k in kites where !night {
+            let kx = k.x + sin(t * 0.7 + k.ph) * 4, ky = k.y - k.len + cos(t * 0.9 + k.ph) * 2
+            plot(k.x, k.y, RGB(40, 40, 40)); plot(k.x, k.y + 1, k.c[0])
+            for j in 1..<10 { plot(k.x + (kx - k.x) * Double(j) / 10, k.y + (ky - k.y) * Double(j) / 10, RGB(240, 240, 240), 0.5) }
+            plot(kx, ky - 1, k.c[0]); plot(kx - 1, ky, k.c[0]); plot(kx + 1, ky, k.c[1]); plot(kx, ky + 1, k.c[1]); plot(kx, ky, k.c[0])
+            for j in 2..<6 { plot(kx + sin(t * 4 + Double(j)) * 1, ky + Double(j), j % 2 != 0 ? k.c[0] : k.c[1]) }
+            plot(kx + SVd.x * 6, ky + SVd.y * 6 + 10, SHADOW, 0.25)
+        }
+        for bd in birds {
+            var x: Double, y: Double
+            if bd.circle { x = bd.x0 + cos(t * 0.4 + bd.ph) * bd.r; y = bd.y0 + sin(t * 0.4 + bd.ph) * bd.r * 0.6 }
+            else { x = wrapX(bd.x0 + bd.vx * t); y = bd.y0 + sin(t * 0.5 + bd.ph) * 4 + bd.vy * t * 0.05 }
+            if y < 0 || y >= Hd { continue }
+            let flap = Num.mod((t * (bd.kind == "pelican" ? 3 : 6) + bd.ph).rounded(.down), 2)
+            let BC = BIRDC[bd.kind], c = BC?.0 ?? (night ? RGB(200, 200, 210) : RGB(250, 250, 250)), tip = BC?.1 ?? RGB(70, 70, 76)
+            plot(x + SVd.x * 3 + 8, y + SVd.y * 3 + 12, SHADOW, 0.22)
+            plot(x, y, c); plot(x - 1, y - flap, c); plot(x + 1, y - flap, c); plot(x - 2, y - flap * 0 + (flap != 0 ? -1 : 1) * 0, tip); plot(x + 2, y, tip)
+            if bd.kind == "pelican" { plot(x - 3, y, tip); plot(x + 3, y, tip); plot(x, y - 1, RGB(230, 200, 120)) }
+            if bd.kind == "frigate" {
+                plot(x - 3, y - 1, c); plot(x + 3, y - 1, c); plot(x - 4, y, tip); plot(x + 4, y, tip); plot(x, y + 1, tip); plot(x - 1, y + 2, tip); plot(x + 1, y + 2, tip)
+            }
+        }
+
+        // --- weather: the shader draws clouds and fog; rain is worked out here and drawn by its own kernel ---
+        u(.cloudAmt, 0); u(.fogAmt, 0); u(.rainCount, 0)
+        let wind = 5 * FQ
+        if cloudAmt > 0.01, let ct = cloudTex {
+            u(.cloudAmt, cloudAmt); u(.cWind, Num.modP(t * wind, ct.TW)); u(.cTW, ct.TW); u(.ctw, Double(ct.tw)); u(.cth, Double(ct.th)); u(.cpad, ct.pad)
+        }
+        if fogAmt > 0.01, let ft = fogTex {
+            u(.fogAmt, fogAmt); u(.fWind, Num.modP(t * wind * 0.4, ft.TW)); u(.fTW, ft.TW); u(.ftw, Double(ft.tw)); u(.fth, Double(ft.th)); u(.fpad, ft.pad)
+        }
+        u(.svx, SVd.x * 9 * FQ); u(.svy, SVd.y * 9 * FQ)
+        LAY = gp.rain
+        let fr = t
+        if rainAmt > 0.01 {
+            var rn = 0
+            func rec(_ x: Double, _ y: Double, _ kind: Double, _ v: Double) -> Bool {
+                if rn >= gp.rainCapacity { return false }
+                let o = rn * 4; rn += 1
+                gp.rainRecords[o] = Float(x); gp.rainRecords[o + 1] = Float(y); gp.rainRecords[o + 2] = Float(kind); gp.rainRecords[o + 3] = Float(v)
+                return true
+            }
+            let nR = Int(Num.round(Wd * Hd / 260 * rainAmt)), len = rainAmt > 1.5 ? 4 : 3
+            for k in 0..<nR {
+                let K = Double(k), sp = 90 + Noise.hash2(K, 3, sd) * 60
+                let x = Num.modP(Noise.hash2(K, 1, sd) * Wd - fr * sp * 0.25, Wd), y = Num.modP(Noise.hash2(K, 2, sd) * Hd + fr * sp, Hd)
+                if !rec(x, y, 0, Double(len)) { for j in 0..<len { plot(x - Double(j) * 0.35, y - Double(j), RGB(210, 220, 228), 0.45) } }
+            }
+            let slot = (fr * 3).rounded(.down), ph = Num.mod(fr * 3, 1), rr = 1 + (ph * 2).rounded(.down)
+            for k in 0..<Int(Num.round(Wd * Hd / 500 * rainAmt)) {
+                let K = Double(k)
+                let x = (Noise.hash2(K, slot, sd + 5) * Wd).rounded(.down), y = (Noise.hash2(slot, K, sd + 6) * Hd).rounded(.down), i = Int(y) * W + Int(x)
+                if T[i] == 0 {
+                    if !rec(x, y, 1, rr) { for (dx, dy) in [(rr, 0.0), (-rr, 0.0), (0.0, rr), (0.0, -rr)] { plotW(x + dx, y + dy, RGB(200, 215, 225), 0.5 * (1 - ph)) } }
+                } else if !rec(x, y, 2, 0) { plot(x, y, RGB(190, 200, 208), 0.35) }
+            }
+            u(.rainCount, Double(rn)); u(.rainA, 0.5 * (1 - ph))
+        }
+        if WX["snow"].truthy {
+            let n = Int(Num.round(Wd * Hd / 170))
+            for k in 0..<n {
+                let K = Double(k), big = Noise.hash2(K, 4, sd) < 0.2, sp: Double = big ? 14 : 8
+                let x = Num.modP(Noise.hash2(K, 1, sd) * Wd + sin(fr * 0.8 + K) * 3 + fr * 3, Wd), y = Num.modP(Noise.hash2(K, 2, sd) * Hd + fr * sp, Hd)
+                plot(x, y, RGB(250, 252, 255), big ? 1 : 0.8)
+                if big { plot(x + 1, y, RGB(250, 252, 255), 0.7); plot(x, y + 1, RGB(250, 252, 255), 0.7) }
+            }
+        }
+
+        // --- the light of the time of day and the weather ---
+        let M = live.gradeMul, Ad = live.gradeAdd, gr = live.grey, dk = live.dark
+        u(.gradeOn, (gr != 0 || dk != 1 || M.x != 1 || M.y != 1 || M.z != 1 || Ad.x != 0 || Ad.y != 0 || Ad.z != 0) ? 1 : 0)
+        u(.grey, gr); u(.dark, dk); u(.m0, M.x); u(.m1, M.y); u(.m2, M.z); u(.a0, Ad.x); u(.a1, Ad.y); u(.a2, Ad.z)
+        u(.lightning, WX["lightning"].truthy && Num.mod(t, 7.3) < 0.14 ? 1 : 0)
+
+        // --- emissive light ---
+        let tg = (t * 6).rounded(.down)
+        LAY = gp.lights
+        u(.crestGlow, lightsOn && night && B["bio"].truthy ? 1 : 0)
+        let nGlint = Int(Num.round(live.glint * Wd * Hd / 57600))
+        for k in 0..<max(0, nGlint) {
+            let n = Int((Noise.hash2(Double(k), tg, sd) * Double(waterIdx.count)).rounded(.down))
+            if waterDn[n] < 14 || WSH[Int(waterIdx[n])] != 0 { continue }
+            LAY.set(Int(waterIdx[n]), Colour.pack(live.glintC))
+        }
+        func glow(_ x: Double, _ y: Double, _ c: RGB, _ r0: Double, _ a: Double) {
+            let r = fogAmt > 0.2 || rainAmt > 0.2 ? Num.round(r0 * 1.8) : r0
+            var dy = -r
+            while dy <= r {
+                var dx = -r
+                while dx <= r {
+                    let d = dx * dx + dy * dy
+                    if d <= r * r && Colour.bay(x + dx, y + dy) < a * (1 - d / (r * r + 1)) { plot(x + dx, y + dy, c, 0.35) }
+                    dx += 1
+                }
+                dy += 1
+            }
+        }
+        func flame(_ x: Double, _ y: Double, _ big: Double = 1) {
+            let f = Noise.hash2(x, y, (t * 10).rounded(.down))
+            glow(x, y - 1, RGB(255, 170, 80), 2 + big, 0.9)
+            plot(x, y - 1, f < 0.5 ? RGB(255, 210, 90) : RGB(255, 140, 50))
+            plot(x, y - 2, f < 0.3 ? RGB(255, 240, 170) : RGB(255, 170, 70), f < 0.7 ? 1 : 0.5)
+            if big > 1 { plot(x - 1, y - 1, RGB(255, 150, 60)); plot(x + 1, y - 1, RGB(255, 180, 70)) }
+        }
+        if lightsOn {
+            for p in torches { flame(p.x, p.y) }
+            for p in rockTorches { plot(p.x, p.y, RGB(90, 60, 34)); flame(p.x, p.y) }
+            for p in firepits { flame(p.x, p.y, 2) }
+            for l in villaLights {
+                if l.window && !l.on { continue }
+                if l.string { plot(l.x, l.y, [RGB(255, 200, 90), RGB(255, 120, 120), RGB(140, 220, 255)][(Int(l.x) >> 1) % 3]); continue }
+                glow(l.x, l.y, RGB(255, 200, 120), 3, night ? 0.9 : 0.5); plot(l.x, l.y, RGB(255, 226, 150))
+            }
+            if night {
+                for (x, y, ty) in navLights {
+                    plot(x, y, RGB(255, 250, 230))
+                    if ty == "yacht" || ty == "trawler" || ty == "ship" { glow(Num.round(x), Num.round(y), RGB(255, 230, 170), 4, 0.6) }
+                }
+            }
+            if let lh = lighthouse {
+                let ang = t * 0.8, BL = 70 * FS
+                var r = 3.0
+                while r < BL {
+                    var w = -r * 0.12
+                    while w <= r * 0.12 {
+                        let px = lh.x + cos(ang) * r - sin(ang) * w, py = lh.y + sin(ang) * r + cos(ang) * w
+                        if Colour.bay(Num.round(px), Num.round(py)) < 0.55 * (1 - r / BL) { plot(px, py, RGB(255, 240, 190), 0.45) }
+                        w += 0.7
+                    }
+                    r += 1
+                }
+                plot(lh.x, lh.y, RGB(255, 250, 210)); glow(lh.x, lh.y, RGB(255, 240, 190), 4, 1)
+            }
+            if let dv = diver {
+                let cyc = Num.mod(t, 12)
+                if cyc < 7 { plot(dv.x, dv.y, RGB(120, 70, 45)); plot(dv.x, dv.y - 1, RGB(30, 24, 20)) }
+                else if cyc < 8 { plot(dv.x, dv.y - (cyc - 7) * 10, RGB(120, 70, 45)) }
+                else if cyc < 10.5 {
+                    let f = (cyc - 8) / 2.5, rr = 1 + f * 6
+                    var a = 0.0
+                    while a < 6.28 { plotW(dv.x + cos(a) * rr, dv.y - 10 + sin(a) * rr * 0.8, RGB(230, 220, 210), 1 - f * 0.7); a += 0.5 / rr }
+                }
+            }
+            for ci in 0..<cars.count where carState[ci].on {
+                let s = carState[ci], fx = s.x + s.ux * 3.5, fy = s.y + s.uy * 3.5
+                if night { for k in 1..<6 { let K = Double(k); plot(fx + s.ux * K, fy + s.uy * K, RGB(255, 240, 190), 0.35 * (1 - K / 6)) } }
+                plot(fx, fy, RGB(255, 250, 220)); plot(s.x - s.ux * 3.4, s.y - s.uy * 3.4, RGB(230, 40, 40))
+            }
+        }
+    }
+}

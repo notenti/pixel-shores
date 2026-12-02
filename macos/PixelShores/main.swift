@@ -2,12 +2,14 @@
 //
 // macOS has no public API for third-party live wallpapers, so like every live-wallpaper app this
 // places a borderless, click-through window at desktop level (behind the desktop icons) on every
-// display and every Space, and runs the live scene (web/live.html) inside it.
+// display and every Space. The scene engine (Engine.swift, Engine/) builds and animates the place on a
+// background queue, and a Metal kernel draws each frame into a layer the window server scales up crisply.
 // A menu bar item holds the settings. Build with macos/build.sh.
 
 import Cocoa
-import WebKit
+import QuartzCore
 import ServiceManagement
+import IOKit.ps
 
 // MARK: - Settings
 
@@ -29,7 +31,7 @@ let COASTS: [(id: String, name: String, place: String)] = [
     ("cornwall", "Cornish Cove", "Cornwall"),
     ("skeleton", "Skeleton Coast", "Namibia"),
 ]
-// real Hawaiian beaches, drawn from OpenStreetMap layouts in sites.js
+// real Hawaiian beaches, drawn from OpenStreetMap layouts (Data/sites.json)
 let HAWAII: [(id: String, name: String, place: String)] = [
     ("waikiki", "Waikīkī Beach", "Honolulu · Oʻahu"),
     ("hanauma", "Hanauma Bay", "Southeast Oʻahu"),
@@ -50,7 +52,10 @@ let WEATHERS: [(id: String, name: String)] = [
     ("overcast", "Overcast"), ("showers", "Passing showers"), ("storm", "Afternoon storm"),
 ]
 let PIXEL_SIZES: [(scale: Int, name: String)] = [(6, "Chunky"), (4, "Standard"), (3, "Fine")]
-let FRAME_RATES: [Int] = [6, 10, 15]
+let FRAME_RATES: [Int] = [4, 6, 10, 15]
+let BATTERY_MODES: [(id: String, name: String)] = [
+    ("full", "No change"), ("slow", "Slow down (4 fps)"), ("pause", "Pause"),
+]
 
 struct Settings {
     private static let d = UserDefaults.standard
@@ -60,50 +65,144 @@ struct Settings {
     static var weather: String { get { d.string(forKey: "weather") ?? "auto" } set { d.set(newValue, forKey: "weather") } }
     static var scale: Int { get { d.object(forKey: "scale") as? Int ?? 4 } set { d.set(newValue, forKey: "scale") } }
     static var fps: Int { get { d.object(forKey: "fps") as? Int ?? 10 } set { d.set(newValue, forKey: "fps") } }
+    /// what to do on battery power: "slow", "pause" or "full"
+    static var battery: String { get { d.string(forKey: "battery") ?? "full" } set { d.set(newValue, forKey: "battery") } }
     static var hud: Bool { get { d.bool(forKey: "hud") } set { d.set(newValue, forKey: "hud") } }
     static var fastForward: Bool { get { d.bool(forKey: "fastForward") } set { d.set(newValue, forKey: "fastForward") } }
 
-    static func effectiveFPS(lowPower: Bool) -> Int { lowPower ? min(fps, 6) : fps }
-
-    static func query(lowPower: Bool) -> String {
-        var q = URLComponents()
-        q.queryItems = [
-            URLQueryItem(name: "coast", value: coast),
-            URLQueryItem(name: "seed", value: seed),
-            URLQueryItem(name: "weather", value: weather),
-            URLQueryItem(name: "scale", value: String(scale)),
-            URLQueryItem(name: "fps", value: String(effectiveFPS(lowPower: lowPower))),
-            URLQueryItem(name: "hud", value: hud ? "1" : "0"),
-            URLQueryItem(name: "speed", value: fastForward ? "720" : "1"),
-        ]
-        return q.percentEncodedQuery ?? ""
-    }
-
-    /// Every setting, for the running page to apply in place (see pixelShoresSet in live.html).
-    /// The page rebuilds its scene only when the coast, place, weather or pixel size changed.
-    static func liveScript(lowPower: Bool) -> String {
-        let s: [String: Any] = [
-            "coast": coast, "seed": seed, "weather": weather, "scale": scale,
-            "hud": hud, "fps": effectiveFPS(lowPower: lowPower), "speed": fastForward ? 720 : 1,
-        ]
-        let json = (try? JSONSerialization.data(withJSONObject: s)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        return "window.pixelShoresSet && window.pixelShoresSet(\(json))"
+    /// What the engine needs to know (see Engine.set). The size comes from each display.
+    static var engineSettings: [String: Any] {
+        ["coast": coast, "seed": seed, "weather": weather, "speed": fastForward ? 720 : 1]
     }
 }
 
 // MARK: - Wallpaper window
 
+/// One display's engine and what it shows. Everything but `deliver` is only touched on Engine.queue.
+final class Display: @unchecked Sendable {
+    var engine: Engine? {
+        didSet {
+            // the Metal layer the GPU engine draws into, set up on this queue in a transaction of its own
+            guard engine != nil, let device = Shader.current?.device else { return }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            metal.device = device
+            CATransaction.commit()
+        }
+    }
+    var paused = true
+    var wantHud = false
+    /// For the timing log: the size of the last drawable drawn into.
+    static var lastDrawable = ""
+    let metal: CAMetalLayer
+    let deliver: @Sendable (Engine.Frame) -> Void
+
+    init(metal: CAMetalLayer, deliver: @escaping @Sendable (Engine.Frame) -> Void) {
+        self.metal = metal
+        self.deliver = deliver
+    }
+
+    func draw(nowMs: Double) {
+        guard let e = engine else { return }
+        let f = e.frame(nowMs: nowMs, wantHud: wantHud, into: { [metal] w, h in
+                // one drawable pixel per art pixel; the window server scales it up
+                let size = CGSize(width: w, height: h)
+                if metal.drawableSize != size {
+                    CATransaction.begin(); CATransaction.setDisableActions(true)
+                    metal.drawableSize = size
+                    CATransaction.commit()
+                }
+                guard let d = metal.nextDrawable() else { return nil }
+                Display.lastDrawable = "\(d.texture.width)x\(d.texture.height)"
+                return (d.texture, d)
+            })
+        if let f { deliver(f) }
+    }
+}
+
+/// One timer for every display, so a frame is one wakeup however many displays there are. It stops
+/// altogether while nothing is visible. Scene building runs in slices on the same queue between frames.
+final class Renderer: @unchecked Sendable {
+    static let shared = Renderer()
+    private var displays: [Display] = []
+    private var timer: DispatchSourceTimer?
+    private var fps = 0
+    private var working = false
+
+    private static var nowMs: Double { CACurrentMediaTime() * 1000 }
+
+    /// Call on Engine.queue.
+    func update(displays: [Display], fps: Int) {
+        dispatchPrecondition(condition: .onQueue(Engine.queue))
+        self.displays = displays
+        let running = fps > 0 && displays.contains { !$0.paused && $0.engine != nil }
+        if !running { timer?.cancel(); timer = nil; self.fps = 0; return }
+        if timer != nil && fps == self.fps { return }
+        timer?.cancel()
+        self.fps = fps
+        let interval = 1.0 / Double(fps)
+        let t = DispatchSource.makeTimerSource(queue: Engine.queue)
+        // a little slack lets macOS line this wakeup up with others
+        t.schedule(deadline: .now(), repeating: interval, leeway: .milliseconds(max(2, Int(interval * 1000 * 0.05))))
+        t.setEventHandler { [weak self] in self?.tick() }
+        t.resume()
+        timer = t
+    }
+
+    // `defaults write app.pixelshores.wallpaper debugTiming -bool true` logs frame rate and cost every 10 s
+    private let debugTiming = UserDefaults.standard.bool(forKey: "debugTiming")
+    private var statFrames = 0, statMs = 0.0, statStart = 0.0
+
+    private func tick() {
+        let now = Renderer.nowMs
+        for d in displays where !d.paused { autoreleasepool { d.draw(nowMs: now) } }
+        if debugTiming {
+            statFrames += 1; statMs += Renderer.nowMs - now
+            if statStart == 0 { statStart = now }
+            if now - statStart > 10_000 {
+                let gpuMB = Double(Shader.current?.device.currentAllocatedSize ?? 0) / 1_048_576
+                let line = String(format: "%.1f frames/s, %.2f ms per frame, Metal allocated %.0f MB, drawable %@", Double(statFrames) * 1000 / (now - statStart), statMs / Double(statFrames), gpuMB, Display.lastDrawable)
+                UserDefaults.standard.set(line, forKey: "debugTimingLast") // the system log hides NSLog text
+                statFrames = 0; statMs = 0; statStart = now
+            }
+        }
+        startWork()
+    }
+
+    /// Build new scenes and the next time of day in 12 ms slices, letting frames run in between.
+    func startWork() {
+        dispatchPrecondition(condition: .onQueue(Engine.queue))
+        guard !working, displays.contains(where: { !$0.paused && ($0.engine?.busy ?? false) }) else { return }
+        working = true
+        Engine.queue.async { self.workSlice() }
+    }
+
+    private func workSlice() {
+        var more = false
+        for d in displays where !d.paused {
+            guard let e = d.engine else { continue }
+            autoreleasepool {
+                switch e.work(budgetMs: 12) {
+                case 1: more = true
+                case 2: d.draw(nowMs: Renderer.nowMs) // the new scene replaces the old one with its first frame
+                default: break
+                }
+            }
+        }
+        // a new place builds on its own queue; look again shortly rather than spin while it does
+        if more { Engine.queue.asyncAfter(deadline: .now() + 0.05) { self.workSlice() } } else { working = false }
+    }
+}
+
 @MainActor
-final class WallpaperWindow: NSWindow, WKNavigationDelegate {
-    let webView: WKWebView
+final class WallpaperWindow: NSWindow {
     let screenID: CGDirectDisplayID
-    private var query = ""
+    private(set) var display: Display!
+    /// What shows the scene: a Metal layer the GPU draws into, one drawable pixel per art pixel.
+    private let metal = CAMetalLayer()
+    private let hudLabel = NSTextField(labelWithString: "")
 
     init(screen: NSScreen) {
         screenID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
-        let config = WKWebViewConfiguration()
-        config.suppressesIncrementalRendering = true
-        webView = WKWebView(frame: NSRect(origin: .zero, size: screen.frame.size), configuration: config)
         super.init(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         setFrame(screen.frame, display: false)
         // just above the system wallpaper, below the desktop icons
@@ -112,13 +211,35 @@ final class WallpaperWindow: NSWindow, WKNavigationDelegate {
         ignoresMouseEvents = true
         isOpaque = true
         hasShadow = false
-        backgroundColor = .black
+        backgroundColor = NSColor(srgbRed: 0x0b / 255.0, green: 0x12 / 255.0, blue: 0x14 / 255.0, alpha: 1)
         isReleasedWhenClosed = false
         animationBehavior = .none
-        webView.autoresizingMask = [.width, .height]
-        webView.setValue(false, forKey: "drawsBackground")
-        contentView = webView
-        webView.navigationDelegate = self
+
+        let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        view.wantsLayer = true
+        view.autoresizingMask = [.width, .height]
+        // one art pixel becomes a crisp block of screen pixels
+        metal.pixelFormat = .bgra8Unorm
+        metal.colorspace = CGColorSpace(name: CGColorSpace.sRGB) // the window server matches it to the display
+        metal.framebufferOnly = false // the compute kernel writes the drawable directly
+        metal.isOpaque = true
+        metal.magnificationFilter = .nearest
+        metal.minificationFilter = .nearest
+        metal.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        metal.isHidden = true
+        view.layer?.addSublayer(metal)
+        hudLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        hudLabel.textColor = NSColor(srgbRed: 0.92, green: 0.95, blue: 0.94, alpha: 1)
+        hudLabel.wantsLayer = true
+        hudLabel.layer?.backgroundColor = NSColor(srgbRed: 0.04, green: 0.07, blue: 0.08, alpha: 0.72).cgColor
+        hudLabel.layer?.cornerRadius = 6
+        hudLabel.isHidden = true
+        view.addSubview(hudLabel)
+        contentView = view
+
+        display = Display(metal: metal, deliver: { [weak self] frame in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.show(frame) } }
+        })
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -126,32 +247,77 @@ final class WallpaperWindow: NSWindow, WKNavigationDelegate {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    func load(query: String) {
-        self.query = query
-        guard let dir = Bundle.main.resourceURL?.appendingPathComponent("web", isDirectory: true),
-              let url = URL(string: dir.appendingPathComponent("live.html").absoluteString + "?" + query) else { return }
-        webView.loadFileURL(url, allowingReadAccessTo: dir)
+    /// The art grid for this display at the chosen pixel size.
+    private var artSize: (w: Int, h: Int) {
+        let px = convertToBacking(NSRect(origin: .zero, size: frame.size)).size, k = Double(Settings.scale)
+        return (Int((Double(Int(px.width.rounded())) / k).rounded(.up)), Int((Double(Int(px.height.rounded())) / k).rounded(.up)))
     }
 
-    /// If the system ends the page's web process (memory pressure, a crash), the window would stay black.
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        NSLog("Pixel Shores: web process for display %u ended, reloading", screenID)
-        load(query: query)
+    /// Send the settings to this display's engine, creating it the first time. A new place, weather or size
+    /// is built in the background while the old scene keeps animating.
+    func configure(hud: Bool) {
+        var s = Settings.engineSettings
+        let (w, h) = artSize
+        s["W"] = w; s["H"] = h
+        let d = display!
+        Engine.queue.async {
+            if d.engine == nil {
+                guard let dir = Bundle.main.resourceURL else { return }
+                d.engine = Engine(resources: dir)
+            }
+            d.wantHud = hud
+            d.engine?.set(s)
+        }
     }
 
-    /// Follow a display that moved or changed resolution without replacing the page.
-    func fit(to screen: NSScreen) {
+    /// Follow a display that moved or changed resolution without starting over.
+    func fit(to screen: NSScreen, hud: Bool) {
         if frame != screen.frame { setFrame(screen.frame, display: true) }
+        configure(hud: hud)
     }
 
-    /// Change settings in the running page. The query is kept for when the page has to load again.
-    func apply(query: String, script: String) {
-        self.query = query
-        webView.evaluateJavaScript(script, completionHandler: nil)
+    private func show(_ f: Engine.Frame) {
+        guard let view = contentView else { return }
+        let bounds = view.bounds, dpr = backingScaleFactor
+        let px = convertToBacking(NSRect(origin: .zero, size: frame.size)).size
+        // whole-number scale, centred; any overflow is cropped by the window edge
+        let k = max(1, (px.width / CGFloat(f.width)).rounded())
+        let size = CGSize(width: CGFloat(f.width) * k / dpr, height: CGFloat(f.height) * k / dpr)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let rect = CGRect(x: ((bounds.width - size.width) / 2).rounded(.down), y: ((bounds.height - size.height) / 2).rounded(.down),
+                          width: size.width, height: size.height)
+        if metal.frame != rect { metal.frame = rect }
+        metal.isHidden = false
+        CATransaction.commit()
+        if let text = f.hud {
+            if hudLabel.stringValue != text { hudLabel.stringValue = text }
+            hudLabel.sizeToFit()
+            hudLabel.frame = NSRect(x: 16, y: 16, width: hudLabel.frame.width + 16, height: hudLabel.frame.height + 12)
+            hudLabel.isHidden = false
+        } else if !hudLabel.isHidden {
+            hudLabel.isHidden = true
+        }
+    }
+}
+
+// MARK: - Power source
+
+/// Whether the Mac runs on its battery, and a notification when that changes (plugged in or out).
+enum PowerSource {
+    static let changed = Notification.Name("PixelShoresPowerSourceChanged")
+
+    static func onBattery() -> Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+        return (type as String) == kIOPMBatteryPowerKey
     }
 
-    func setPaused(_ paused: Bool) {
-        webView.evaluateJavaScript("window.pixelShoresPause && window.pixelShoresPause(\(paused))", completionHandler: nil)
+    static func startWatching() {
+        guard let src = IOPSNotificationCreateRunLoopSource({ _ in
+            NotificationCenter.default.post(name: PowerSource.changed, object: nil)
+        }, nil)?.takeRetainedValue() else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), src, .defaultMode)
     }
 }
 
@@ -164,6 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var userPaused = false
     private var screensAsleep = false
     private var pendingScreenCheck: DispatchWorkItem?
+    private var onBattery = PowerSource.onBattery()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -190,11 +357,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ws.addObserver(self, selector: #selector(displaysSlept), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
         ws.addObserver(self, selector: #selector(displaysWoke), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         ws.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(powerChanged), name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(powerChanged), name: PowerSource.changed, object: nil)
+        PowerSource.startWatching()
     }
 
     // MARK: windows
 
-    private var lowPower: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
+    // MARK: power policy
+
+    /// How fast the wallpaper should run right now, or nil to pause it. Every limit only ever lowers the rate.
+    private func targetFPS() -> Int? {
+        if userPaused || screensAsleep { return nil }
+        var fps = Settings.fps
+        if onBattery {
+            switch Settings.battery {
+            case "pause": return nil
+            case "slow": fps = min(fps, 4)
+            default: break
+            }
+        }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { fps = min(fps, 6) }
+        switch ProcessInfo.processInfo.thermalState {
+        case .critical: return nil
+        case .serious: fps = min(fps, 2)
+        default: break
+        }
+        return fps
+    }
 
     private func rebuildWindows() {
         for w in windows {
@@ -205,23 +395,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windows = NSScreen.screens.map { screen in
             let w = WallpaperWindow(screen: screen)
             NotificationCenter.default.addObserver(self, selector: #selector(occlusionChanged(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: w)
-            w.load(query: Settings.query(lowPower: lowPower))
+            w.configure(hud: Settings.hud)
             w.orderBack(nil)
             return w
         }
+        updatePause()
     }
 
-    /// Send the settings to the running pages. Reloading a page would leave the desktop black while
-    /// its scene is built again, so the page applies them in place and keeps showing the old picture meanwhile.
+    /// Send the settings to every display's engine. It applies them in place and keeps showing the old
+    /// picture while a new scene is built, so the desktop never goes blank.
     private func applySettings() {
-        let q = Settings.query(lowPower: lowPower), js = Settings.liveScript(lowPower: lowPower)
-        windows.forEach { $0.apply(query: q, script: js) }
+        for w in windows { w.configure(hud: Settings.hud) }
+        updatePause()
     }
 
+    /// Tell the renderer which displays to draw and how often. A display that is fully covered (a
+    /// fullscreen app on top, another Space) is skipped; when none is visible the timer stops.
     private func updatePause() {
-        for w in windows {
-            let hidden = !w.occlusionState.contains(.visible)
-            w.setPaused(userPaused || screensAsleep || hidden)
+        let fps = targetFPS()
+        let states = windows.map { ($0.display!, fps == nil || !$0.occlusionState.contains(.visible)) }
+        Engine.queue.async {
+            for (d, paused) in states {
+                if d.paused && !paused { d.engine?.resume() }
+                d.paused = paused
+            }
+            Renderer.shared.update(displays: states.map(\.0), fps: fps ?? 0)
+            Renderer.shared.startWork()
         }
     }
 
@@ -231,9 +430,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// AppKit posts didChangeScreenParameters for much more than a display being added or removed:
     /// HDR headroom changes on XDR displays (brightness, ambient light, waking up), Dock changes and so on,
-    /// often dozens of times in a row. Rebuilding on each one replaced every page and left the desktop
+    /// often dozens of times in a row. Rebuilding on each one replaced every scene and left the desktop
     /// black while the scene was built again, so wait for them to settle and only rebuild when the set of
-    /// displays changed. A display that only moved or changed resolution keeps its page.
+    /// displays changed. A display that only moved or changed resolution keeps its scene.
     @objc private func screensChanged() {
         pendingScreenCheck?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.applyScreenChange() }
@@ -249,10 +448,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             rebuildWindows()
             return
         }
-        NSLog("Pixel Shores: screen parameters changed, same displays, keeping the pages")
-        for (w, screen) in zip(windows, screens) { w.fit(to: screen) }
+        NSLog("Pixel Shores: screen parameters changed, same displays, keeping the scenes")
+        for (w, screen) in zip(windows, screens) { w.fit(to: screen, hud: Settings.hud) }
     }
-    @objc private func powerChanged() { DispatchQueue.main.async { self.applySettings() } }
+    @objc private func powerChanged() {
+        DispatchQueue.main.async { self.onBattery = PowerSource.onBattery(); self.updatePause() }
+    }
     @objc private func displaysSlept() { screensAsleep = true; updatePause() }
     @objc private func displaysWoke() { screensAsleep = false; updatePause() }
     @objc private func spaceChanged() { updatePause() }
@@ -298,6 +499,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for r in FRAME_RATES { rates.addItem(item("\(r) frames per second", #selector(pickFPS(_:)), r, Settings.fps == r)) }
         menu.addItem(submenu("Frame rate", rates))
 
+        let battery = NSMenu()
+        for b in BATTERY_MODES { battery.addItem(item(b.name, #selector(pickBattery(_:)), b.id, Settings.battery == b.id)) }
+        menu.addItem(submenu("On battery", battery))
+
         menu.addItem(.separator())
         menu.addItem(item("Show time and weather", #selector(toggleHUD(_:)), nil, Settings.hud))
         menu.addItem(item("Play a day in 2 minutes", #selector(toggleFastForward(_:)), nil, Settings.fastForward))
@@ -341,6 +546,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func pickWeather(_ s: NSMenuItem) { Settings.weather = s.representedObject as? String ?? "auto"; applySettings() }
     @objc private func pickScale(_ s: NSMenuItem) { Settings.scale = s.representedObject as? Int ?? 4; applySettings() }
     @objc private func pickFPS(_ s: NSMenuItem) { Settings.fps = s.representedObject as? Int ?? 10; applySettings() }
+    @objc private func pickBattery(_ s: NSMenuItem) { Settings.battery = s.representedObject as? String ?? "full"; updatePause() }
     @objc private func toggleHUD(_ s: NSMenuItem) { Settings.hud.toggle(); applySettings() }
     @objc private func toggleFastForward(_ s: NSMenuItem) { Settings.fastForward.toggle(); applySettings() }
     @objc private func togglePause(_ s: NSMenuItem) { userPaused.toggle(); updatePause() }

@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths: ["macos/**", "engine.js", "live.js", "live.html", ".github/workflows/macos-app.yml"]
+    paths: ["macos/**", ".github/workflows/macos-app.yml"]
   workflow_dispatch:
     inputs:
       release:
@@ -33,7 +33,7 @@ jobs:
           lipo -archs "dist/Pixel Shores.app/Contents/MacOS/PixelShores"
           codesign --verify --verbose=2 "dist/Pixel Shores.app"
           plutil -lint "dist/Pixel Shores.app/Contents/Info.plist"
-          ls -la "dist/Pixel Shores.app/Contents/Resources" "dist/Pixel Shores.app/Contents/Resources/web"
+          ls -la "dist/Pixel Shores.app/Contents/Resources" "dist/Pixel Shores.app/Contents/Resources/Data"
       - name: Zip
         run: cd dist && ditto -c -k --keepParent "Pixel Shores.app" "Pixel-Shores.zip"
       - uses: actions/upload-artifact@v4
