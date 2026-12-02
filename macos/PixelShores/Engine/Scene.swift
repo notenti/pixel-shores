@@ -87,6 +87,8 @@ final class Scene {
     var towelsLive: [Towel] = []
     var monks: [P2] = [], baskers: [Basker] = []
     var oceanPool: Rect? = nil
+    /// the lifeguard tower's top-left corner (6×6), if there is one
+    var lifeguard: P2? = nil
     var lighthouse: P2? = nil
     var flags: [P2] = [], firepits: [P2] = [], torches: [P2] = []
     var camps: [Camp] = [], trucks: [Truck] = [], chickens: [Chicken] = [], chutes: [Chute] = []

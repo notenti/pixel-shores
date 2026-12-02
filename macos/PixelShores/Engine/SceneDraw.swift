@@ -85,7 +85,10 @@ extension Scene {
         let Wd = Double(W), Hd = Double(H), WHITE = Colour.WHITE, BLACK = Colour.BLACK, SHADOW = Colour.SHADOW, U = gp.U
         let AMT = live.amt, SVd = live.sv, WSH = live.wshade
         let night = live.lights > 0.8, lightsOn = live.lights > 0.35
-        let cloudAmt = live.clouds, fogAmt = live.fog, rainAmt = live.rain
+        // things that happen now and then (SceneEvents), and the weather they bring (a squall passing over)
+        if happenings == nil && opts.live && !towelsLive.isEmpty { happenings = Happenings(self) }
+        let hp = happenings, hw = hp?.weather(t) ?? (clouds: 0, rain: 0, grey: 0, dark: 1)
+        let cloudAmt = max(live.clouds, hw.clouds), fogAmt = live.fog, rainAmt = max(live.rain, hw.rain)
         let foam = colFoam
         for l in gp.layers { l.clear() }
         func u(_ k: GU, _ v: Double) { U[k.rawValue] = Float(v) }
@@ -97,8 +100,6 @@ extension Scene {
         func own(_ name: @autoclosure () -> String, _ mode: Int = 1) { who = ov?.new(name()) ?? -1; whoMode = mode }
 
         // people on towels, by how busy the beach is (unless someone's just set theirs out, or packed it up)
-        if happenings == nil && opts.live && !towelsLive.isEmpty { happenings = Happenings(self) }
-        let hp = happenings
         func set(_ X0: Double, _ Y0: Double, _ c: RGB) { let X = Num.round(X0), Y = Num.round(Y0); if X >= 0 && Y >= 0 && X < Wd && Y < Hd { gp.towels.put(Int(Y) * W + Int(X), c, 1) } }
         for (k, tw) in towelsLive.enumerated() {
             let md = hp?.towelMode(k) ?? 0
@@ -379,7 +380,7 @@ extension Scene {
             plotW(x, y, RGB(52, 120, 200)); plotW(x + 1, y - 1, RGB(250, 210, 40))
             if sin(t * 6 + sn.ph) > 0.7 { plotW(x, y + 5, foam, 0.7) }
         }
-        for sw in swimmers where visible(sw.vis) {
+        for (si, sw) in swimmers.enumerated() where visible(sw.vis) && !(hp?.hides(swimmer: si) ?? false) {
             own("swimmer")
             let x = sw.x + sin(t * 0.3 + sw.ph) * 3, y = sw.y + sin(t * 0.9 + sw.ph) * 1.2
             if let bd = sw.board {
@@ -750,9 +751,13 @@ extension Scene {
             plot(x, y - 1, sp.hair); plot(x, y, sp.shirt); plot(x + (step ? -1 : 1), y, sp.skin, 0.8); plot(x, y + 1, sp.skin, step ? 1 : 0.6)
         }
         // things that happen now and then: people coming and going, their cars parking and pulling out
+        // (whatever opacity a happening works out, it's kept to 0...1, and nothing's drawn at 0)
+        let pens = Pens(plot: { if $3 > 0 { plot($0, $1, $2, min(1, $3)) } }, plotW: { if $3 > 0 { plotW($0, $1, $2, min(1, $3)) } },
+                        towel: { x, y, c, a in let X = Num.round(x), Y = Num.round(y); if a > 0 && X >= 0 && Y >= 0 && X < Wd && Y < Hd { gp.towels.put(Int(Y) * self.W + Int(X), c, min(1, a)) } },
+                        own: { own($0, 0) }, free: { who = -1 })
         if let hp {
             hp.step(t, live)
-            hp.draw(t, Pens(plot: { plot($0, $1, $2, $3) }, plotW: { plotW($0, $1, $2, $3) }, towel: { set($0, $1, $2) }, own: { own($0, 0) }))
+            hp.draw(t, pens)
         }
         for tb in baskers {
             own("basking turtle", 0)
@@ -900,6 +905,8 @@ extension Scene {
             }
         }
 
+        hp?.drawAir(t, pens)
+
         // --- weather: the shader draws clouds and fog; rain is worked out here and drawn by its own kernel ---
         u(.cloudAmt, 0); u(.fogAmt, 0); u(.rainCount, 0)
         let wind = 5 * FQ
@@ -947,7 +954,7 @@ extension Scene {
         }
 
         // --- the light of the time of day and the weather ---
-        let M = live.gradeMul, Ad = live.gradeAdd, gr = live.grey, dk = live.dark
+        let M = live.gradeMul, Ad = live.gradeAdd, gr = max(live.grey, hw.grey), dk = min(live.dark, hw.dark)
         u(.gradeOn, (gr != 0 || dk != 1 || M.x != 1 || M.y != 1 || M.z != 1 || Ad.x != 0 || Ad.y != 0 || Ad.z != 0) ? 1 : 0)
         u(.grey, gr); u(.dark, dk); u(.m0, M.x); u(.m1, M.y); u(.m2, M.z); u(.a0, Ad.x); u(.a1, Ad.y); u(.a2, Ad.z)
         u(.lightning, WX["lightning"].truthy && Num.mod(t, 7.3) < 0.14 ? 1 : 0)
