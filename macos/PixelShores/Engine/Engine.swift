@@ -138,9 +138,11 @@ final class Engine: @unchecked Sendable {
     private func hudText(_ i: LiveInfo) -> String {
         let tide = i.tide > 0.33 ? "High tide" : i.tide < -0.33 ? "Low tide" : "Mid tide"
         let crowd = i.crowd < 0.08 ? "Empty beach" : i.crowd < 0.35 ? "Quiet beach" : i.crowd < 0.7 ? "Busy beach" : "Packed beach"
+        // the menu bar already shows the time; the scene's own clock only matters while a day plays fast
+        let clock = speed > 1 || reel ? "\(Engine.clockText(i.hour))  ·  " : ""
         var lines = [
             "\(i.biomeName) · \(i.place)",
-            "\(Engine.clockText(i.hour))  ·  \(Engine.lightName(i))  ·  \(i.weather)\(i.fireworks ? "  ·  Fireworks" : "")",
+            "\(clock)\(Engine.lightName(i))  ·  \(i.weather)\(i.fireworks ? "  ·  Fireworks" : "")",
             "Sunrise \(Engine.clockText(i.sunrise))  ·  Sunset \(Engine.clockText(i.sunset))  ·  \(crowd)  ·  \(tide)",
         ]
         if speed > 1 { lines.append("Playing a day in 2 minutes") }
