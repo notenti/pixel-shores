@@ -52,10 +52,13 @@ let WEATHERS: [(id: String, name: String)] = [
     ("overcast", "Overcast"), ("showers", "Passing showers"), ("storm", "Afternoon storm"),
 ]
 let PIXEL_SIZES: [(scale: Int, name: String)] = [(6, "Chunky"), (4, "Standard"), (3, "Fine")]
-let FRAME_RATES: [Int] = [4, 6, 10, 15]
+let FRAME_RATES: [(fps: Int, name: String)] = [(4, "Low"), (6, "Medium"), (10, "Standard"), (15, "High")]
 let BATTERY_MODES: [(id: String, name: String)] = [
-    ("full", "No change"), ("slow", "Slow down (4 fps)"), ("pause", "Pause"),
+    ("full", "Keep running"), ("slow", "Slow down"), ("pause", "Pause"),
 ]
+
+/// The two ways to watch a day go by quickly. Neither is saved: a preview plays once and stops.
+enum Preview { case none, day, highlights }
 
 struct Settings {
     private static let d = UserDefaults.standard
@@ -68,16 +71,22 @@ struct Settings {
     /// what to do on battery power: "slow", "pause" or "full"
     static var battery: String { get { d.string(forKey: "battery") ?? "full" } set { d.set(newValue, forKey: "battery") } }
     static var hud: Bool { get { d.bool(forKey: "hud") } set { d.set(newValue, forKey: "hud") } }
-    static var fastForward: Bool { get { d.bool(forKey: "fastForward") } set { d.set(newValue, forKey: "fastForward") } }
-    /// a day's highlights: the clock races between happenings and slows to real time for each one
-    static var reel: Bool { get { d.bool(forKey: "reel") } set { d.set(newValue, forKey: "reel") } }
+    /// the coast and seed before the last change of place, for "Go back to the previous place"
+    static var previous: (coast: String, seed: String)? {
+        get { d.string(forKey: "previousCoast").flatMap { c in d.string(forKey: "previousSeed").map { (c, $0) } } }
+        set { d.set(newValue?.coast, forKey: "previousCoast"); d.set(newValue?.seed, forKey: "previousSeed") }
+    }
+    /// whether the first-launch welcome has been shown
+    static var welcomed: Bool { get { d.bool(forKey: "welcomed") } set { d.set(newValue, forKey: "welcomed") } }
+    /// Older versions saved the previews as settings, so they came back after a restart. They aren't any more.
+    static func forgetOldPreviews() { d.removeObject(forKey: "fastForward"); d.removeObject(forKey: "reel") }
     /// hidden, for looking at one time of day: `defaults write app.pixelshores.wallpaper hour -float 17.2` holds
     /// the light at that hour (relaunch to apply); `defaults delete app.pixelshores.wallpaper hour` goes back to the clock
     static var hour: Double? { (d.object(forKey: "hour") as? NSNumber)?.doubleValue }
 
     /// What the engine needs to know (see Engine.set). The size comes from each display.
-    static var engineSettings: [String: Any] {
-        ["coast": coast, "seed": seed, "weather": weather, "speed": fastForward && !reel ? 720 : 1, "reel": reel,
+    static func engineSettings(preview: Preview) -> [String: Any] {
+        ["coast": coast, "seed": seed, "weather": weather, "speed": preview == .day ? 720 : 1, "reel": preview == .highlights,
          "hour": hour.map { NSNumber(value: $0) } ?? NSNull()]
     }
 }
@@ -206,6 +215,10 @@ final class WallpaperWindow: NSWindow {
     /// What shows the scene: a Metal layer the GPU draws into, one drawable pixel per art pixel.
     private let metal = CAMetalLayer()
     private let hudLabel = NSTextField(labelWithString: "")
+    /// What this display shows, from its latest frame, for the menu. Empty until the first frame.
+    private(set) var place = "", conditions = ""
+    /// Called when one whole day's highlights have played.
+    var onReelLooped: (() -> Void)?
 
     init(screen: NSScreen) {
         screenID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
@@ -261,8 +274,8 @@ final class WallpaperWindow: NSWindow {
 
     /// Send the settings to this display's engine, creating it the first time. A new place, weather or size
     /// is built in the background while the old scene keeps animating.
-    func configure(hud: Bool) {
-        var s = Settings.engineSettings
+    func configure(hud: Bool, preview: Preview) {
+        var s = Settings.engineSettings(preview: preview)
         let (w, h) = artSize
         s["W"] = w; s["H"] = h
         let d = display!
@@ -277,9 +290,9 @@ final class WallpaperWindow: NSWindow {
     }
 
     /// Follow a display that moved or changed resolution without starting over.
-    func fit(to screen: NSScreen, hud: Bool) {
+    func fit(to screen: NSScreen, hud: Bool, preview: Preview) {
         if frame != screen.frame { setFrame(screen.frame, display: true) }
-        configure(hud: hud)
+        configure(hud: hud, preview: preview)
     }
 
     private func show(_ f: Engine.Frame) {
@@ -296,10 +309,15 @@ final class WallpaperWindow: NSWindow {
         if metal.frame != rect { metal.frame = rect }
         metal.isHidden = false
         CATransaction.commit()
+        place = f.place; conditions = f.conditions
+        if f.reelLooped { onReelLooped?() }
         if let text = f.hud {
             if hudLabel.stringValue != text { hudLabel.stringValue = text }
             hudLabel.sizeToFit()
-            hudLabel.frame = NSRect(x: 16, y: 16, width: hudLabel.frame.width + 16, height: hudLabel.frame.height + 12)
+            // keep clear of the Dock and the menu bar: the corner of the screen's visible area, not of the screen
+            let visible = screen?.visibleFrame ?? frame
+            hudLabel.frame = NSRect(x: visible.minX - frame.minX + 16, y: visible.minY - frame.minY + 16,
+                                    width: hudLabel.frame.width + 16, height: hudLabel.frame.height + 12)
             hudLabel.isHidden = false
         } else if !hudLabel.isHidden {
             hudLabel.isHidden = true
@@ -337,17 +355,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var screensAsleep = false
     private var pendingScreenCheck: DispatchWorkItem?
     private var onBattery = PowerSource.onBattery()
+    private var preview = Preview.none
+    private var previewTimer: Timer?
+    private lazy var settingsWindow = SettingsWindowController(changed: { [weak self] in self?.applySettings() })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Settings.forgetOldPreviews()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = statusItem.button {
-            if let img = NSImage(systemSymbolName: "water.waves", accessibilityDescription: "Pixel Shores") {
-                img.isTemplate = true
-                button.image = img
-            } else {
-                button.title = "≋"
-            }
-        }
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -366,30 +380,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nc.addObserver(self, selector: #selector(powerChanged), name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(powerChanged), name: PowerSource.changed, object: nil)
         PowerSource.startWatching()
-    }
 
-    // MARK: windows
+        if !Settings.welcomed {
+            Settings.welcomed = true
+            // give the menu bar a moment to place the icon before pointing at it
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.showWelcome() }
+        }
+    }
 
     // MARK: power policy
 
-    /// How fast the wallpaper should run right now, or nil to pause it. Every limit only ever lowers the rate.
-    private func targetFPS() -> Int? {
-        if userPaused || screensAsleep { return nil }
+    /// How fast the wallpaper runs right now (nil: paused), and why, when that isn't what the user chose.
+    /// Every limit only ever lowers the rate.
+    private func runState() -> (fps: Int?, note: String?) {
+        if userPaused { return (nil, "Paused") }
+        if screensAsleep { return (nil, nil) }
         var fps = Settings.fps
+        var why: [String] = []
         if onBattery {
             switch Settings.battery {
-            case "pause": return nil
-            case "slow": fps = min(fps, 4)
+            case "pause": return (nil, "Paused while on battery")
+            case "slow" where fps > 4: fps = 4; why.append("on battery")
             default: break
             }
         }
-        if ProcessInfo.processInfo.isLowPowerModeEnabled { fps = min(fps, 6) }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled && fps > 6 { fps = 6; why.append("Low Power Mode") }
         switch ProcessInfo.processInfo.thermalState {
-        case .critical: return nil
-        case .serious: fps = min(fps, 2)
+        case .critical: return (nil, "Paused while your Mac cools down")
+        case .serious where fps > 2: fps = 2; why.append("your Mac is hot")
         default: break
         }
-        return fps
+        return (fps, why.isEmpty ? nil : "Running slower: " + why.joined(separator: ", "))
     }
 
     private func rebuildWindows() {
@@ -401,7 +422,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         windows = NSScreen.screens.map { screen in
             let w = WallpaperWindow(screen: screen)
             NotificationCenter.default.addObserver(self, selector: #selector(occlusionChanged(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: w)
-            w.configure(hud: Settings.hud)
+            w.onReelLooped = { [weak self] in self?.reelLooped() }
+            w.configure(hud: Settings.hud, preview: preview)
             w.orderBack(nil)
             return w
         }
@@ -411,14 +433,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Send the settings to every display's engine. It applies them in place and keeps showing the old
     /// picture while a new scene is built, so the desktop never goes blank.
     private func applySettings() {
-        for w in windows { w.configure(hud: Settings.hud) }
+        for w in windows { w.configure(hud: Settings.hud, preview: preview) }
         updatePause()
     }
 
     /// Tell the renderer which displays to draw and how often. A display that is fully covered (a
     /// fullscreen app on top, another Space) is skipped; when none is visible the timer stops.
     private func updatePause() {
-        let fps = targetFPS()
+        let state = runState(), fps = state.fps
+        updateIcon(paused: fps == nil && !screensAsleep)
         let states = windows.map { ($0.display!, fps == nil || !$0.occlusionState.contains(.visible)) }
         Engine.queue.async {
             for (d, paused) in states {
@@ -428,6 +451,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Renderer.shared.update(displays: states.map(\.0), fps: fps ?? 0)
             Renderer.shared.startWork()
         }
+    }
+
+    /// Waves while it runs, crossed-out waves while it's paused, so a still desktop never looks like a crash.
+    private func updateIcon(paused: Bool) {
+        guard let button = statusItem?.button else { return }
+        let name = paused ? "water.waves.slash" : "water.waves"
+        if let img = NSImage(systemSymbolName: name, accessibilityDescription: paused ? "Pixel Shores (paused)" : "Pixel Shores")
+            ?? NSImage(systemSymbolName: "water.waves", accessibilityDescription: "Pixel Shores") {
+            img.isTemplate = true
+            button.image = img
+            button.title = ""
+        } else {
+            button.image = nil
+            button.title = "≋"
+        }
+        button.appearsDisabled = paused
     }
 
     private static func displayID(_ screen: NSScreen) -> CGDirectDisplayID {
@@ -455,7 +494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         NSLog("Pixel Shores: screen parameters changed, same displays, keeping the scenes")
-        for (w, screen) in zip(windows, screens) { w.fit(to: screen, hud: Settings.hud) }
+        for (w, screen) in zip(windows, screens) { w.fit(to: screen, hud: Settings.hud, preview: preview) }
     }
     @objc private func powerChanged() {
         DispatchQueue.main.async { self.onBattery = PowerSource.onBattery(); self.updatePause() }
@@ -469,13 +508,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let title = NSMenuItem(title: "Pixel Shores \(Self.version)", action: nil, keyEquivalent: "")
-        title.isEnabled = false
-        menu.addItem(title)
+        // items say for themselves whether they're enabled ("Go back" needs a place to go back to)
+        menu.autoenablesItems = false
+
+        // what's on the desktop now, and anything that stops it running as chosen
+        let showing = windows.first { !$0.place.isEmpty }
+        menu.addItem(label(showing?.place ?? "Building your shore…", bold: true))
+        if let showing { menu.addItem(label(showing.conditions)) }
+        if let note = runState().note { menu.addItem(label(note)) }
         menu.addItem(.separator())
 
         let coast = NSMenu()
-        coast.addItem(item("Any coast", #selector(pickCoast(_:)), "auto", Settings.coast == "auto"))
+        coast.addItem(item("Any invented coast", #selector(pickCoast(_:)), "auto", Settings.coast == "auto"))
+        coast.addItem(item("Any Hawaiian beach", #selector(pickCoast(_:)), "hawaii", Settings.coast == "hawaii"))
         coast.addItem(.separator())
         for c in COASTS { coast.addItem(item("\(c.name) · \(c.place)", #selector(pickCoast(_:)), c.id, Settings.coast == c.id)) }
         coast.addItem(.separator())
@@ -485,40 +530,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hawaiiItem.submenu = hawaii
         if HAWAII.contains(where: { $0.id == Settings.coast }) { hawaiiItem.state = .mixed }
         menu.addItem(submenu("Coast", coast))
-
-        let place = NSMenu()
-        place.addItem(item("New place every day", #selector(pickDaily(_:)), nil, Settings.seed == "daily"))
-        place.addItem(item("Keep today's place", #selector(keepPlace(_:)), nil, Settings.seed != "daily"))
-        place.addItem(.separator())
-        place.addItem(item("Shuffle to a new place", #selector(shuffle(_:)), nil, false))
-        menu.addItem(submenu("Place", place))
+        menu.addItem(item("Shuffle to a new place", #selector(shuffle(_:)), nil, false))
+        let back = item("Go back to the previous place", #selector(goBack(_:)), nil, false)
+        back.isEnabled = Settings.previous != nil
+        menu.addItem(back)
+        menu.addItem(item("New place every day", #selector(toggleDaily(_:)), nil, Settings.seed == "daily"))
 
         let weather = NSMenu()
         for w in WEATHERS { weather.addItem(item(w.name, #selector(pickWeather(_:)), w.id, Settings.weather == w.id)) }
         menu.addItem(submenu("Weather", weather))
 
-        let pixels = NSMenu()
-        for p in PIXEL_SIZES { pixels.addItem(item(p.name, #selector(pickScale(_:)), p.scale, Settings.scale == p.scale)) }
-        menu.addItem(submenu("Pixel size", pixels))
-
-        let rates = NSMenu()
-        for r in FRAME_RATES { rates.addItem(item("\(r) frames per second", #selector(pickFPS(_:)), r, Settings.fps == r)) }
-        menu.addItem(submenu("Frame rate", rates))
-
-        let battery = NSMenu()
-        for b in BATTERY_MODES { battery.addItem(item(b.name, #selector(pickBattery(_:)), b.id, Settings.battery == b.id)) }
-        menu.addItem(submenu("On battery", battery))
-
         menu.addItem(.separator())
+        menu.addItem(item(preview == .day ? "Stop playing the day" : "Play a day in 2 minutes", #selector(playDay(_:)), nil, false))
+        menu.addItem(item(preview == .highlights ? "Stop the highlights" : "Play a day's highlights", #selector(playHighlights(_:)), nil, false))
         menu.addItem(item("Show time and weather", #selector(toggleHUD(_:)), nil, Settings.hud))
-        menu.addItem(item("Play a day in 2 minutes", #selector(toggleFastForward(_:)), nil, Settings.fastForward))
-        menu.addItem(item("Play a day's highlights", #selector(toggleReel(_:)), nil, Settings.reel))
         menu.addItem(item(userPaused ? "Resume" : "Pause", #selector(togglePause(_:)), nil, false))
         menu.addItem(.separator())
-        menu.addItem(item("Open at Login", #selector(toggleLogin(_:)), nil, SMAppService.mainApp.status == .enabled))
-        menu.addItem(.separator())
+        let settings = item("Settings…", #selector(showSettings(_:)), nil, false)
+        settings.keyEquivalent = ","
+        menu.addItem(settings)
         menu.addItem(item("About Pixel Shores", #selector(showAbout(_:)), nil, false))
         menu.addItem(NSMenuItem(title: "Quit Pixel Shores", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+    }
+
+    /// A line of information at the top of the menu: not clickable, and in full-strength text. A disabled
+    /// menu item is always drawn greyed out, so the text sits in a view of its own.
+    private func label(_ text: String, bold: Bool = false) -> NSMenuItem {
+        let i = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+        i.isEnabled = false
+        let field = NSTextField(labelWithString: text)
+        field.font = bold ? NSFont.menuFont(ofSize: 0).withWeight(.semibold) : NSFont.menuFont(ofSize: NSFont.smallSystemFontSize)
+        field.textColor = bold ? .labelColor : .secondaryLabelColor
+        field.sizeToFit()
+        // line up with the titles of the items below, which sit after the checkmark column
+        let inset: CGFloat = 21
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: field.frame.width + inset * 2, height: field.frame.height + (bold ? 6 : 4)))
+        field.setFrameOrigin(NSPoint(x: inset, y: 2))
+        view.addSubview(field)
+        i.view = view
+        return i
     }
 
     private func item(_ title: String, _ action: Selector, _ value: Any?, _ on: Bool) -> NSMenuItem {
@@ -534,10 +584,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return i
     }
 
-    private static var version: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-    }
-
     private static func todaySeed() -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
         let year: Int = c.year ?? 2026
@@ -546,18 +592,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return String(year * 10000 + month * 100 + day)
     }
 
-    @objc private func pickCoast(_ s: NSMenuItem) { Settings.coast = s.representedObject as? String ?? "auto"; applySettings() }
-    @objc private func pickDaily(_ s: NSMenuItem) { Settings.seed = "daily"; applySettings() }
-    @objc private func keepPlace(_ s: NSMenuItem) { if Settings.seed == "daily" { Settings.seed = Self.todaySeed() }; applySettings() }
-    @objc private func shuffle(_ s: NSMenuItem) { Settings.seed = String(Int.random(in: 1...999_999)); applySettings() }
+    /// Change the place, remembering the one before so it can be brought back.
+    private func moveTo(coast: String, seed: String) {
+        guard coast != Settings.coast || seed != Settings.seed else { return }
+        Settings.previous = (Settings.coast, Settings.seed)
+        Settings.coast = coast; Settings.seed = seed
+        applySettings()
+    }
+
+    @objc private func pickCoast(_ s: NSMenuItem) { moveTo(coast: s.representedObject as? String ?? "auto", seed: Settings.seed) }
+    /// A one-off place: it stays until you shuffle again or turn "New place every day" back on.
+    @objc private func shuffle(_ s: NSMenuItem) { moveTo(coast: Settings.coast, seed: String(Int.random(in: 1...999_999))) }
+    @objc private func goBack(_ s: NSMenuItem) {
+        guard let p = Settings.previous else { return }
+        moveTo(coast: p.coast, seed: p.seed)
+    }
+    /// On: a new place each morning. Off: keep the place that's showing now.
+    @objc private func toggleDaily(_ s: NSMenuItem) {
+        Settings.seed = Settings.seed == "daily" ? Self.todaySeed() : "daily"
+        applySettings()
+    }
     @objc private func pickWeather(_ s: NSMenuItem) { Settings.weather = s.representedObject as? String ?? "auto"; applySettings() }
-    @objc private func pickScale(_ s: NSMenuItem) { Settings.scale = s.representedObject as? Int ?? 4; applySettings() }
-    @objc private func pickFPS(_ s: NSMenuItem) { Settings.fps = s.representedObject as? Int ?? 10; applySettings() }
-    @objc private func pickBattery(_ s: NSMenuItem) { Settings.battery = s.representedObject as? String ?? "full"; updatePause() }
     @objc private func toggleHUD(_ s: NSMenuItem) { Settings.hud.toggle(); applySettings() }
-    @objc private func toggleFastForward(_ s: NSMenuItem) { Settings.fastForward.toggle(); if Settings.fastForward { Settings.reel = false }; applySettings() }
-    @objc private func toggleReel(_ s: NSMenuItem) { Settings.reel.toggle(); if Settings.reel { Settings.fastForward = false }; applySettings() }
     @objc private func togglePause(_ s: NSMenuItem) { userPaused.toggle(); updatePause() }
+
+    // MARK: previews
+
+    /// A whole day in two minutes, then back to the clock.
+    @objc private func playDay(_ s: NSMenuItem) {
+        if preview == .day { stopPreview(); return }
+        startPreview(.day)
+        previewTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopPreview() }
+        }
+    }
+    /// One day's happenings, played through once (the engine says when it has come round to the morning).
+    @objc private func playHighlights(_ s: NSMenuItem) {
+        if preview == .highlights { stopPreview() } else { startPreview(.highlights) }
+    }
+    private func startPreview(_ p: Preview) {
+        previewTimer?.invalidate(); previewTimer = nil
+        if userPaused { userPaused = false }
+        preview = p
+        applySettings()
+    }
+    private func reelLooped() { if preview == .highlights { stopPreview() } }
+    private func stopPreview() {
+        previewTimer?.invalidate(); previewTimer = nil
+        guard preview != .none else { return }
+        preview = .none
+        applySettings()
+    }
+
+    // MARK: windows of its own
+
+    @objc private func showSettings(_ s: NSMenuItem?) {
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow.showWindow(nil)
+        settingsWindow.window?.makeKeyAndOrderFront(nil)
+    }
+
     @objc private func showAbout(_ s: NSMenuItem) {
         // a menu bar app isn't active, so bring it forward or the panel opens behind other windows
         NSApp.activate(ignoringOtherApps: true)
@@ -565,16 +659,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .credits: NSAttributedString(string: "Living pixel-art coastlines for your desktop.\ngithub.com/notenti/pixel-shores"),
         ])
     }
-    @objc private func toggleLogin(_ s: NSMenuItem) {
+
+    /// The first launch: point at the menu bar icon, since a menu bar app otherwise gives no sign of where it lives.
+    private func showWelcome() {
+        guard let button = statusItem.button else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = WelcomeViewController(close: { [weak popover] in popover?.performClose(nil) })
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+}
+
+/// Open at Login, shared by the Settings window and the welcome.
+@MainActor
+enum LoginItem {
+    static var isOn: Bool { SMAppService.mainApp.status == .enabled }
+    static func set(_ on: Bool) {
         do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn't change Open at Login"
             alert.informativeText = "\(error.localizedDescription)\n\nYou can add Pixel Shores in System Settings › General › Login Items."
             alert.runModal()
         }
+    }
+}
+
+extension NSFont {
+    func withWeight(_ weight: NSFont.Weight) -> NSFont {
+        NSFont.systemFont(ofSize: pointSize, weight: weight)
     }
 }
 

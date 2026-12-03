@@ -148,9 +148,15 @@ enum EngineData {
     static var biomeKeys: [String] { biomes.keys }
     /// "any coast" keeps to the invented coasts; the real beaches are picked by name
     static var autoKeys: [String] { biomeKeys.filter { !biomes[$0]["site"].truthy } }
-    static func biomeFor(_ seed: Double) -> String {
-        let k = autoKeys
-        return k[Int((Noise.hash2(seed, 77, 13) * Double(k.count)).rounded(.down))]
+    static var siteKeys: [String] { biomeKeys.filter { biomes[$0]["site"].truthy } }
+    static func biomeFor(_ seed: Double, among k: [String] = autoKeys) -> String {
+        k[Int((Noise.hash2(seed, 77, 13) * Double(k.count)).rounded(.down))]
+    }
+    /// The coast a setting means for a seed: "auto" picks one of the invented coasts, "hawaii" one of the
+    /// real beaches, and anything else is a coast's own id.
+    static func resolve(_ biome: String, _ seed: Double) -> String {
+        if biome == "hawaii" { return biomeFor(seed, among: siteKeys) }
+        return biome != "auto" && !biome.isEmpty ? biome : biomeFor(seed)
     }
     static func weatherFor(_ seed: Double, _ B: JValue) -> String {
         let w: [(String, Double)] = B["wx"].exists ? B["wx"].keys.map { ($0, B["wx"][$0].num ?? 0) }

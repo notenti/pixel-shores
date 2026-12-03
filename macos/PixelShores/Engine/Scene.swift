@@ -125,7 +125,7 @@ final class Scene {
 
     init(seed: Double, W: Int, H: Int, opts: SceneOptions) {
         self.seed = seed; self.W = W; self.H = H; N = W * H; self.opts = opts
-        bk = opts.biome != "auto" && !opts.biome.isEmpty ? opts.biome : EngineData.biomeFor(seed)
+        bk = EngineData.resolve(opts.biome, seed)
         B = EngineData.biomes[bk]
         let tod = EngineData.tods[opts.tod.isEmpty ? "midday" : opts.tod]
         TOD = tod
