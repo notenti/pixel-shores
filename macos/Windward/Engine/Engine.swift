@@ -1,4 +1,4 @@
-// The scene engine, native: Engine/*.swift builds and animates the places, and Shores.metal draws every
+// The scene engine, native: Engine/*.swift builds and animates the places, and Windward.metal draws every
 // pixel of a frame on the GPU.
 //
 // There is one per display: it picks the place, builds a new one in
@@ -17,7 +17,7 @@ import UniformTypeIdentifiers
 final class Engine: @unchecked Sendable {
     /// Every engine runs here, one call at a time. Each task drains its own autorelease pool: Metal's
     /// drawables and command buffers are autoreleased, and a queue that never drains keeps them alive.
-    static let queue = DispatchQueue(label: "pixelshores.engine", qos: .utility, autoreleaseFrequency: .workItem)
+    static let queue = DispatchQueue(label: "windward.engine", qos: .utility, autoreleaseFrequency: .workItem)
 
     struct Frame {
         let width: Int, height: Int
@@ -48,11 +48,11 @@ final class Engine: @unchecked Sendable {
     private var cur: Current?, pending: Current?
     private var dayShown = -1.0, tAnim = 0.0, lastNow = -1.0, sceneCounter = 0
 
-    /// Load the data (Data/coasts.json, Data/sites.json) and compile Shores.metal from `resources`. Call on `queue`.
+    /// Load the data (Data/coasts.json, Data/sites.json) and compile Windward.metal from `resources`. Call on `queue`.
     init?(resources dir: URL) {
         dispatchPrecondition(condition: .onQueue(Engine.queue))
         EngineData.directory = dir.appendingPathComponent("Data")
-        guard EngineData.biomes.exists, Shader.shared(source: dir.appendingPathComponent("Shores.metal"), uniforms: GU.names, palms: Scene.GPU_PALMS) != nil else { return nil }
+        guard EngineData.biomes.exists, Shader.shared(source: dir.appendingPathComponent("Windward.metal"), uniforms: GU.names, palms: Scene.GPU_PALMS) != nil else { return nil }
     }
 
     private func target() -> (key: String, W: Int, H: Int, seed: Double) {
@@ -157,7 +157,7 @@ final class Engine: @unchecked Sendable {
     private var gp: GPUFrame?
     private var fireworksUsed = false, rainLastFrame = false
     private static let rainCapacity = 65_536
-    /// The place's fixed data, bound at buffers 1...14, 22...25 and 28 (see Shores.metal), and what it was made from.
+    /// The place's fixed data, bound at buffers 1...14, 22...25 and 28 (see Windward.metal), and what it was made from.
     private var statics: [Int: MTLBuffer] = [:]
     private var keys: [Int: String] = [:]
     private var lastCommand: MTLCommandBuffer?
@@ -252,7 +252,7 @@ final class Engine: @unchecked Sendable {
         enc.setBuffer(rl, offset: 0, index: 27)
         enc.dispatchThreads(MTLSize(width: w, height: h, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         enc.endEncoding()
-        // `defaults write app.pixelshores.wallpaper debugSnapshot /path/to.png` saves the next frame as drawn
+        // `defaults write app.windward.wallpaper debugSnapshot /path/to.png` saves the next frame as drawn
         if let path = UserDefaults.standard.string(forKey: "debugSnapshot"),
            let copy = sh.device.makeBuffer(length: w * h * 4, options: .storageModeShared), let blit = cb.makeBlitCommandEncoder() {
             UserDefaults.standard.removeObject(forKey: "debugSnapshot")
@@ -314,11 +314,11 @@ final class Shader: @unchecked Sendable {
         options.fastMathEnabled = false // keep the arithmetic close to the CPU's
         do {
             let lib = try device.makeLibrary(source: defines + "\n" + src, options: options)
-            guard let fn = lib.makeFunction(name: "shoresKernel"), let rain = lib.makeFunction(name: "rainKernel") else { return nil }
+            guard let fn = lib.makeFunction(name: "windwardKernel"), let rain = lib.makeFunction(name: "rainKernel") else { return nil }
             pipeline = try device.makeComputePipelineState(function: fn)
             rainPipeline = try device.makeComputePipelineState(function: rain)
         } catch {
-            NSLog("Pixel Shores: couldn't build the shader: %@", "\(error)")
+            NSLog("Windward: couldn't build the shader: %@", "\(error)")
             return nil
         }
         self.device = device

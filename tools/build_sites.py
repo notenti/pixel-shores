@@ -12,7 +12,7 @@ Each site: a 2 m class grid with the ocean at the top, one run-length string per
 (~ sea, f reef, s sand, r rock, v scrub, g lawn/park, d other land, P parking, p paved, w fresh water),
 plus buildings [kind, levels, x,y ...], pools, roads [kind, lanes, x,y ...], paths, trees and points (metres).
 
-    uv run tools/build_sites.py osm/ [out=macos/PixelShores/Data/sites.json]
+    uv run tools/build_sites.py osm/ [out=macos/Windward/Data/sites.json]
 
 Rounding is half up and lengths use compensated sums, so the same downloads always give the same file.
 """
@@ -470,7 +470,7 @@ def main() -> None:
     if len(sys.argv) < 2:
         sys.exit("usage: build_sites.py <osmDir> [out]")
     osm = Path(sys.argv[1])
-    out = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE.parent / "macos" / "PixelShores" / "Data" / "sites.json"
+    out = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE.parent / "macos" / "Windward" / "Data" / "sites.json"
     sites = {}
     for b in BEACHES:
         s = build(b, osm)

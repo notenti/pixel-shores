@@ -123,7 +123,7 @@ final class LiveScene {
     private var blendBuf: [UInt32] = [], blendKey = "", baseKey = ""
     private var shadeBuf: [UInt8] = [], shadeKey = ""
     /// Where upcoming scenes are built; they come back to `deliver` (Engine.queue) when done.
-    static let buildQueue = DispatchQueue(label: "pixelshores.build", qos: .utility)
+    static let buildQueue = DispatchQueue(label: "windward.build", qos: .utility)
     private let deliver: DispatchQueue
 
     init(_ opts: Options, deliverOn: DispatchQueue) {

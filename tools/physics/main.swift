@@ -16,7 +16,7 @@ import Foundation
 
 var opt: [String: String] = ["coasts": "all", "seeds": "1-3", "minutes": "10", "size": "864x559", "step": "0.25", "hour": "12", "crowd": "cycle"]
 var args = CommandLine.arguments.dropFirst()
-let data = URL(fileURLWithPath: args.popFirst() ?? "macos/PixelShores/Data")
+let data = URL(fileURLWithPath: args.popFirst() ?? "macos/Windward/Data")
 while let k = args.popFirst() {
     guard k.hasPrefix("--"), let v = args.popFirst() else { print("usage: physics <data> [--coasts a,b|all] [--seeds 1-3] [--minutes m] [--size WxH] [--step s] [--hour h] [--crowd cycle|0-1] [--hours h0-h1] [--trace 1]"); exit(1) }
     opt[String(k.dropFirst(2))] = v

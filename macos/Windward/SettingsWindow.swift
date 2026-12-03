@@ -8,14 +8,14 @@ final class SettingsWindowController: NSWindowController {
     private let pixels = NSPopUpButton()
     private let smoothness = NSPopUpButton()
     private let battery = NSPopUpButton()
-    private let login = NSButton(checkboxWithTitle: "Open Pixel Shores at login", target: nil, action: nil)
+    private let login = NSButton(checkboxWithTitle: "Open Windward at login", target: nil, action: nil)
 
     /// `changed` is called after a setting that the wallpaper needs to hear about changes.
     init(changed: @escaping () -> Void) {
         self.changed = changed
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 200),
                               styleMask: [.titled, .closable], backing: .buffered, defer: true)
-        window.title = "Pixel Shores Settings"
+        window.title = "Windward Settings"
         window.isReleasedWhenClosed = false
         super.init(window: window)
 
@@ -27,7 +27,7 @@ final class SettingsWindowController: NSWindowController {
         }
         login.target = self; login.action = #selector(toggleLogin)
 
-        let note = NSTextField(wrappingLabelWithString: "Pixel Shores also slows down by itself in Low Power Mode and when your Mac is hot, and pauses when nobody can see the desktop.")
+        let note = NSTextField(wrappingLabelWithString: "Windward also slows down by itself in Low Power Mode and when your Mac is hot, and pauses when nobody can see the desktop.")
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         note.textColor = .secondaryLabelColor
         note.preferredMaxLayoutWidth = 280
@@ -103,7 +103,7 @@ final class WelcomePanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        title = "Welcome to Pixel Shores" // not drawn; it's what VoiceOver calls the window
+        title = "Welcome to Windward" // not drawn; it's what VoiceOver calls the window
 
         // the popover look: the system's popover material, rounded
         let card = NSVisualEffectView()
@@ -145,7 +145,7 @@ final class WelcomePanel: NSPanel {
             MainActor.assumeIsolated { self?.close() }
         }
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
-            .announcement: "Pixel Shores: your shore is on the desktop. Pixel Shores lives in the menu bar.",
+            .announcement: "Windward: your shore is on the desktop. Windward lives in the menu bar.",
             .priority: NSAccessibilityPriorityLevel.high.rawValue,
         ])
     }
@@ -186,7 +186,7 @@ final class WelcomeViewController: NSViewController {
             today.lineBreakMode = .byTruncatingTail
             views.append(today)
         }
-        let body = NSTextField(wrappingLabelWithString: "Pixel Shores lives here in the menu bar. Click the waves to pick a coast, change the weather or watch a whole day go by. A new place arrives every morning.")
+        let body = NSTextField(wrappingLabelWithString: "Windward lives here in the menu bar. Click the waves to pick a coast, change the weather or watch a whole day go by. A new place arrives every morning.")
         body.preferredMaxLayoutWidth = width
         views.append(body)
 
@@ -196,7 +196,7 @@ final class WelcomeViewController: NSViewController {
         login.controlSize = .small
         let loginLabel = NSTextField(labelWithString: "Open at Login")
         // the switch says what it's for itself, or VoiceOver reads it as just "switch, off"
-        login.setAccessibilityLabel("Open Pixel Shores at login")
+        login.setAccessibilityLabel("Open Windward at login")
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let loginRow = NSStackView(views: [loginLabel, spacer, login])

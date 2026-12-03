@@ -1,6 +1,6 @@
 Living pixel-art coastlines for your Mac desktop.
 
-**Pixel Shores.app** is a menu bar app that runs a procedurally generated coastline as a live wallpaper. It sits behind your desktop icons, on every display and every Space, and follows your clock through the day.
+**Windward.app** is a menu bar app that runs a procedurally generated coastline as a live wallpaper. It sits behind your desktop icons, on every display and every Space, and follows your clock through the day.
 
 ### What's in it
 
@@ -13,8 +13,8 @@ Living pixel-art coastlines for your Mac desktop.
 
 ### Install
 
-1. Download **Pixel-Shores.zip** below and unzip it.
-2. Move **Pixel Shores.app** to Applications.
-3. The app isn't notarized, so the first time, right-click it and choose **Open**. If macOS still refuses, run `xattr -dr com.apple.quarantine "/Applications/Pixel Shores.app"`.
+1. Download **Windward.zip** below and unzip it.
+2. Move **Windward.app** to Applications.
+3. The app isn't notarized, so the first time, right-click it and choose **Open**. If macOS still refuses, run `xattr -dr com.apple.quarantine "/Applications/Windward.app"`.
 
 It needs macOS 13 or later. One universal app runs on Apple silicon and Intel Macs.

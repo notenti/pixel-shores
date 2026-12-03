@@ -4,5 +4,5 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p build/physics
-swiftc -O -swift-version 5 macos/PixelShores/Engine/*.swift tools/physics/main.swift -o build/physics/physics -framework Metal -framework QuartzCore
-build/physics/physics macos/PixelShores/Data "$@"
+swiftc -O -swift-version 5 macos/Windward/Engine/*.swift tools/physics/main.swift -o build/physics/physics -framework Metal -framework QuartzCore
+build/physics/physics macos/Windward/Data "$@"

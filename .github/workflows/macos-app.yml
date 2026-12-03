@@ -23,23 +23,23 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build Pixel Shores.app
+      - name: Build Windward.app
         env:
           # the version shown in the app's menu and About panel: the release being made, if any
           VERSION: ${{ inputs.release || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
         run: ./macos/build.sh
       - name: Check the bundle
         run: |
-          lipo -archs "dist/Pixel Shores.app/Contents/MacOS/PixelShores"
-          codesign --verify --verbose=2 "dist/Pixel Shores.app"
-          plutil -lint "dist/Pixel Shores.app/Contents/Info.plist"
-          ls -la "dist/Pixel Shores.app/Contents/Resources" "dist/Pixel Shores.app/Contents/Resources/Data"
+          lipo -archs "dist/Windward.app/Contents/MacOS/Windward"
+          codesign --verify --verbose=2 "dist/Windward.app"
+          plutil -lint "dist/Windward.app/Contents/Info.plist"
+          ls -la "dist/Windward.app/Contents/Resources" "dist/Windward.app/Contents/Resources/Data"
       - name: Zip
-        run: cd dist && ditto -c -k --keepParent "Pixel Shores.app" "Pixel-Shores.zip"
+        run: cd dist && ditto -c -k --keepParent "Windward.app" "Windward.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: Pixel-Shores-app-${{ matrix.os }}
-          path: dist/Pixel-Shores.zip
+          name: Windward-app-${{ matrix.os }}
+          path: dist/Windward.zip
 
   # pushing a tag like v1.0.0, or running this workflow with a version, publishes a GitHub release
   release:
@@ -52,17 +52,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: Pixel-Shores-app-*
+          pattern: Windward-app-*
           path: artifacts
       - name: Pick a build
         run: |
-          zip=$(ls artifacts/*/Pixel-Shores.zip | head -1)
+          zip=$(ls artifacts/*/Windward.zip | head -1)
           test -n "$zip" || { echo "No build succeeded, so there is nothing to release."; exit 1; }
-          cp "$zip" Pixel-Shores.zip
+          cp "$zip" Windward.zip
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.release }}
         run: |
           if [ -n "$VERSION" ]; then tag="v${VERSION#v}"; else tag="$GITHUB_REF_NAME"; fi
-          gh release create "$tag" Pixel-Shores.zip --target "$GITHUB_SHA" --title "Pixel Shores ${tag#v}" --notes-file .github/release-notes.md
+          gh release create "$tag" Windward.zip --target "$GITHUB_SHA" --title "Windward ${tag#v}" --notes-file .github/release-notes.md

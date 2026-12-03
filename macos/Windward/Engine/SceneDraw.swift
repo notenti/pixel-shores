@@ -1,5 +1,5 @@
 // A frame. Everything per pixel (water, foam, clouds, fog, light) is the
-// Metal kernel's work (Shores.metal); this moves the living things and writes them into sparse sprite
+// Metal kernel's work (Windward.metal); this moves the living things and writes them into sparse sprite
 // layers the kernel lays over its passes, and fills the kernel's inputs.
 
 import Foundation
@@ -52,7 +52,7 @@ struct LiveInputs {
     var wshade: [UInt8] = []
 }
 
-/// The shader inputs, by name; Shores.metal gets a #define for each, so they're named in one place only.
+/// The shader inputs, by name; Windward.metal gets a #define for each, so they're named in one place only.
 enum GU: Int, CaseIterable {
     case W, H, sd, bio, surfZone, waveP, surfAmp, waveOff, waveSet, s09, s21, s26, tf2, sparkT, gcx, gcy, gdx, gdy, gia, gic,
          swT, wcOn, wcP, foamR, foamG, foamB, causR, causG, causB, cauPh, cauG, cauGW, tide22,
