@@ -89,6 +89,43 @@ func boatActive(_ type: String, _ h: Double) -> Bool {
 extension Scene {
     func wrapX(_ x: Double) -> Double { let span = Double(W) + 90; return Num.modP(x, span) - 45 }
 
+    /// where swimmer i's head is at time t, as drawn
+    func swimmerAt(_ i: Int, _ t: Double) -> P2 { let sw = swimmers[i]; return P2(sw.x + sin(t * 0.3 + sw.ph) * 3, sw.y + sin(t * 0.9 + sw.ph) * 1.2) }
+    /// where snorkeler i's head is at time t, as drawn
+    func snorkelerAt(_ i: Int, _ t: Double) -> P2 {
+        let sn = snorkelers[i]
+        return P2(sn.x + sin(t * 0.15 + sn.ph) * 4 + sin(t * 0.011 + sn.ph) * sn.drift * 8, sn.y + cos(t * 0.12 + sn.ph) * 2)
+    }
+    /// the nose of waiting surfer i's board at time t, as drawn (they sit a pixel behind it)
+    func surferAt(_ i: Int, _ t: Double) -> P2 {
+        let sf = surfers[i], x = sf.x0 + sin(t * 0.2 + sf.ph) * 6, d = surfZone + 8 + sin(t * 0.13 + sf.ph) * 4
+        return P2(x, Double(shore[Int(Colour.clamp(Num.round(x), 0, Double(W) - 1))]) - d)
+    }
+
+    /// Is beach walker i (or their dog, a few steps behind) on screen at time t? (Somewhere their course can't
+    /// be walked they aren't drawn, but they'll come out of it further on: that counts as on screen.)
+    func walkerSeen(_ i: Int, _ t: Double) -> Bool {
+        let x = wrapX(walkers[i].x0 + walkers[i].vx * t)
+        return x >= -8 && x <= Double(W) + 8
+    }
+    /// Surfers riding the waves only come or go while they're off the edge of the scene.
+    func latchRiders(_ t: Double, _ want: Double) {
+        if riderOn.count != surfers.count { riderOn = surfers.map { !($0.vis > want) }; return }
+        for (i, sf) in surfers.enumerated() where sf.ride {
+            let x = wrapX(sf.x0 + sf.speed * (t + sf.ph)), w = !(sf.vis > want)
+            if w != riderOn[i] && (x < -6 || x > Double(W) + 6) { riderOn[i] = w }
+        }
+    }
+    /// The crowd says how many beach walkers are out; each one only comes or goes while they're off the edge
+    /// of the scene, so they walk on and off it.
+    func latchWalkers(_ t: Double, _ want: Double) {
+        if walkerOn.count != walkers.count { walkerOn = walkers.map { !($0.vis > want) }; return }
+        for i in walkers.indices {
+            let w = !(walkers[i].vis > want)
+            if w != walkerOn[i] && !walkerSeen(i, t) { walkerOn[i] = w }
+        }
+    }
+
     /// Draw the moving things of the frame at animation time t (seconds) into gp, and fill its shader inputs.
     func draw(_ t: Double, _ live: LiveInputs, _ gp: GPUFrame) {
         let Wd = Double(W), Hd = Double(H), WHITE = Colour.WHITE, BLACK = Colour.BLACK, SHADOW = Colour.SHADOW, U = gp.U
@@ -97,6 +134,9 @@ extension Scene {
         // things that happen now and then (SceneEvents), and the weather they bring (a squall passing over)
         if happenings == nil && opts.live && !towelsLive.isEmpty { happenings = Happenings(self) }
         let hp = happenings, hw = hp?.weather(t) ?? (clouds: 0, rain: 0, grey: 0, dark: 1)
+        // nobody pops up or vanishes as the crowd changes: towels wait for their people, walkers to be out of sight
+        hp?.latch(live)
+        latchWalkers(t, live.walkers)
         let cloudAmt = max(live.clouds, hw.clouds), fogAmt = live.fog, rainAmt = max(live.rain, hw.rain)
         let foam = colFoam
         for l in gp.layers { l.clear() }
@@ -108,13 +148,13 @@ extension Scene {
         var who = -1, whoMode = 0
         func own(_ name: @autoclosure () -> String, _ mode: Int = 1) { who = ov?.new(name()) ?? -1; whoMode = mode }
 
-        // people on towels, by how busy the beach is (unless someone's just set theirs out, or packed it up)
+        // people on towels: those the crowd has brought (see Happenings.latch), lying on them unless they're up
         func set(_ X0: Double, _ Y0: Double, _ c: RGB) { let X = Num.round(X0), Y = Num.round(Y0); if X >= 0 && Y >= 0 && X < Wd && Y < Hd { gp.towels.put(Int(Y) * W + Int(X), c, 1) } }
         for (k, tw) in towelsLive.enumerated() {
             let md = hp?.towelMode(k) ?? 0
             if md == 1 || (md == 0 && tw.vis > live.crowd) { continue }
             for yy in 0..<11 { for xx in 0..<5 { set(tw.x + Double(xx), tw.y + Double(yy), xx % 2 != 0 ? tw.fab[0] : tw.fab[1]) } }
-            if tw.r[0] < 0.8 && md != 3 && (md == 2 || tw.vis < live.crowd * 0.85) {
+            if (tw.r[0] < 0.8 || (hp?.lounging.contains(k) ?? false)) && md != 3 {
                 let sk = SKIN[Int((tw.r[1] * Double(SKIN.count)).rounded(.down))], suit = CLOTH[Int((tw.r[2] * Double(CLOTH.count)).rounded(.down))]
                 stamp(Scene.LYING, tw.x, tw.y + 1, ["H": HAIR[Int((tw.r[3] * Double(HAIR.count)).rounded(.down))], "K": sk, "U": tw.r[3] < 0.5 ? suit : sk, "B": suit], set)
             }
@@ -380,19 +420,22 @@ extension Scene {
             plot(pn.x + 4 * pn.dir, pn.y + lift, c); plot(pn.x - 4 * pn.dir, pn.y - 1, Colour.mix(c, BLACK, 0.2)); plot(pn.x - 4 * pn.dir, pn.y + 1, Colour.mix(c, BLACK, 0.2))
         }
         // --- swimmers, snorkelers, surfers ---
+        // (those in the sea: they wade in from the sand and back out, see SceneBathers; with nobody coming and
+        // going, as busy as the crowd says)
         let crowdV = live.crowd
         func visible(_ v: Double) -> Bool { v < crowdV }
-        for sn in snorkelers where visible(sn.vis) {
+        func inSea(_ kind: BathKind, _ i: Int, _ v: Double) -> Bool { hp.map { $0.bathShown(Bather(kind: kind, i: i)) } ?? (kind == .surfer ? !(v > live.surfers) : visible(v)) }
+        for (ni, sn) in snorkelers.enumerated() where inSea(.snorkeler, ni, sn.vis) {
             own("snorkeler")
-            let x = sn.x + sin(t * 0.15 + sn.ph) * 4 + sin(t * 0.011 + sn.ph) * sn.drift * 8, y = sn.y + cos(t * 0.12 + sn.ph) * 2, kick: Double = sin(t * 6 + sn.ph) > 0 ? 1 : 0
+            let at = snorkelerAt(ni, t), x = at.x, y = at.y, kick: Double = sin(t * 6 + sn.ph) > 0 ? 1 : 0
             plotW(x, y + 1, sn.suit, 0.75); plotW(x, y + 2, sn.suit, 0.75); plotW(x - 1, y + 1, sn.skin, 0.6); plotW(x + 1, y + 1, sn.skin, 0.6)
             plotW(x - kick, y + 3, sn.skin, 0.6); plotW(x + 1 - kick, y + 3, sn.skin, 0.6); plotW(x - kick, y + 4, RGB(20, 22, 30), 0.8); plotW(x + 1 - kick, y + 4, RGB(20, 22, 30), 0.8)
             plotW(x, y, RGB(52, 120, 200)); plotW(x + 1, y - 1, RGB(250, 210, 40))
             if sin(t * 6 + sn.ph) > 0.7 { plotW(x, y + 5, foam, 0.7) }
         }
-        for (si, sw) in swimmers.enumerated() where visible(sw.vis) && !(hp?.hides(swimmer: si) ?? false) {
+        for (si, sw) in swimmers.enumerated() where inSea(.swimmer, si, sw.vis) && !(hp?.hides(swimmer: si) ?? false) {
             own("swimmer")
-            let x = sw.x + sin(t * 0.3 + sw.ph) * 3, y = sw.y + sin(t * 0.9 + sw.ph) * 1.2
+            let at = swimmerAt(si, t), x = at.x, y = at.y
             if let bd = sw.board {
                 for yy in 0..<4 { for xx in 0..<3 { plotW(x - 1 + Double(xx), y + Double(yy), bd) } }
                 plotW(x, y + 1, sw.skin); plotW(x, y + 2, sw.skin, 0.8)
@@ -401,7 +444,8 @@ extension Scene {
             let fr = Num.mod((t * 2 + sw.ph).rounded(.down), 2) != 0
             if sw.board == nil { plotW(x + (fr ? -1 : 1), y - 1, sw.skin); plotW(x + (fr ? -2 : 2), y - 1, foam, 0.8) }
         }
-        for sf in surfers where !(sf.vis > live.surfers) {
+        latchRiders(t, live.surfers)
+        for (fi, sf) in surfers.enumerated() where sf.ride ? riderOn[fi] : inSea(.surfer, fi, sf.vis) {
             own("surfer")
             if sf.ride {
                 let x = wrapX(sf.x0 + sf.speed * (t + sf.ph))
@@ -416,7 +460,7 @@ extension Scene {
                 plotW(x, y - 1, sf.suit); plotW(x + dir, y - 1, sf.skin); plotW(x - dir, y - 1, sf.skin); plotW(x, y - 2, sf.hair)
                 for k in 1..<6 { plotW(x - Double(3 + k) * dir, y + (Noise.hash2(Double(k), (t * 10).rounded(.down), 2) - 0.5) * 2, foam, 0.9) }
             } else {
-                let x = sf.x0 + sin(t * 0.2 + sf.ph) * 6, d = surfZone + 8 + sin(t * 0.13 + sf.ph) * 4, xi = Int(Colour.clamp(Num.round(x), 0, Wd - 1)), y = Double(shore[xi]) - d
+                let at = surferAt(fi, t), x = at.x, y = at.y
                 for v in 0..<6 { plotW(x, y + Double(v), v == 0 ? Colour.mix(sf.board, WHITE, 0.4) : sf.board) }
                 plotW(x, y + 1, sf.hair); plotW(x, y + 2, sf.suit); plotW(x, y + 3, sf.suit)
                 let arm = Num.mod((t * 3 + sf.ph).rounded(.down), 2) != 0
@@ -769,7 +813,7 @@ extension Scene {
             hp.step(t, live)
             hp.draw(t, pens)
         }
-        for tb in baskers {
+        for (bi, tb) in baskers.enumerated() {
             own("basking turtle", 0)
             let ca = cos(tb.ang), sa = sin(tb.ang), breath = sin(t * 0.25 + tb.ph) > 0.92 ? 0.6 : 0
             for yy in -5...5 { for xx in -5...5 {
@@ -781,25 +825,26 @@ extension Scene {
                 else if a > -3.2 && a < -2 && abs(b2) > 1 && abs(b2) < 2.3 { c = RGB(128, 120, 90) }
                 if let c { plot(tb.x + Double(xx), tb.y + Double(yy), c) }
             } }
-            if let fans = tb.fans, visible(fans.5) {
+            if let fans = tb.fans, hp?.visitShown(Visit(kind: 2, i: bi, k: 0)) ?? visible(fans.5) {
                 let fx = tb.x + 7, fy = tb.y + 4
                 plot(fx, fy, fans.2); plot(fx, fy + 1, fans.0); plot(fx + 3, fy + 1, HAIR[0]); plot(fx + 3, fy + 2, fans.3)
             }
         }
-        for cp in camps {
+        // (those who come to the tents, the trucks and the turtles walk there: see SceneVisitors)
+        for (ci, cp) in camps.enumerated() {
             own("campers", 0)
-            for (k, p) in cp.ppl.enumerated() where visible(p.3) {
+            for (k, p) in cp.ppl.enumerated() where hp?.visitShown(Visit(kind: 0, i: ci, k: k)) ?? visible(p.3) {
                 let px = cp.x + [-2.0, 9, 3][k], py = cp.y + [3.0, 5, 9][k]
                 plot(px, py, p.2); plot(px, py + 1, p.1); plot(px, py + 2, p.0)
             }
-            if visible(0.3) {
+            if hp?.campOccupied(ci) ?? visible(0.3) {
                 plot(cp.x + 9, cp.y + 1, cp.cooler); plot(cp.x + 10, cp.y + 1, cp.cooler)
                 plot(cp.x + 9, cp.y + 2, Colour.mix(cp.cooler, BLACK, 0.2)); plot(cp.x + 10, cp.y + 2, Colour.mix(cp.cooler, BLACK, 0.2))
             }
         }
-        for tr in trucks {
+        for (ti, tr) in trucks.enumerated() {
             own("food truck queue", 0)
-            for (k, p) in tr.q.enumerated() where visible(p.3) && !night {
+            for (k, p) in tr.q.enumerated() where (hp?.visitShown(Visit(kind: 1, i: ti, k: k)) ?? visible(p.3)) && !night {
                 let px = tr.x + 7, py = tr.y + 4 + Double(k) * 2 + (k > 1 ? 1 : 0)
                 plot(px, py, p.2); plot(px + 1, py, p.1)
             }
@@ -810,7 +855,7 @@ extension Scene {
             let peck: Double = sin(t * 3 + ck.ph) > 0.6 ? 1 : 0, x = ck.x + sin(t * 0.25 + ck.ph) * 3, y = ck.y + cos(t * 0.2 + ck.ph) * 2
             plot(x, y, ck.c); plot(x + 1, y, ck.c); plot(x - 1, y - 1, Colour.mix(ck.c, BLACK, 0.4)); plot(x + 2, y + peck, RGB(214, 40, 36))
         }
-        for wk in walkers where !(wk.vis > live.walkers) {
+        for (wi, wk) in walkers.enumerated() where walkerOn[wi] {
             let x = wrapX(wk.x0 + wk.vx * t), xi = Num.round(x)
             if xi < 0 || xi >= Wd { continue }
             // along the beach on its own course (where there's none, it's somewhere it can't be: not drawn)

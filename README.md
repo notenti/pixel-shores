@@ -20,13 +20,13 @@ Pixel Shores draws a seaside from above, one pixel at a time, and keeps it alive
 
 * **Light** follows your clock and blends smoothly through blue hour, a pink-gold sunrise, the day, golden hour, sunset and blue hour again. Sunrise and sunset follow the coast's real latitude and today's date: Cornwall is dark by five in December, and Iceland barely gets dark in June.
 * **Shadows move with the sun.** Every palm, tree, hut and building casts a shadow from its height, so shadows swing round and stretch out all afternoon. They're lit by the cool sky, not the warm sun, and they fade under grey skies. A low sun puts a warm edge on roofs and treetops, gilds the clouds, and lays a rippling golden path across the sea.
-* **People** arrive through the morning, crowd the sand after lunch and drift home at dusk. Surfers paddle out at dawn and late afternoon, and walkers come out early and at sunset.
+* **People** arrive through the morning, crowd the sand after lunch and drift home toward sunset; by dark the beach is empty. Surfers paddle out at dawn and late afternoon, and walkers come out early and at sunset.
 * **Boats keep schedules.** Fishing boats run at dawn and again in the afternoon, tour boats and seaplanes run during the day, and trawlers work through the night with their lights on.
 * **Nothing passes through anything.** Boats steer around piers, villas, rocks, moored boats and swimmers; whales, dolphins and turtles keep to their own water; beach walkers step around towels and seals; and on the real beaches, cars and people on the footpaths take turns at junctions and crossings.
 * **The sea moves:** a 12.4-hour tide moves the waterline up and down the beach, and an afternoon sea breeze adds whitecaps.
 * **Each day has its own weather** suited to the coast: morning fog that burns off by eleven, afternoon cloud, passing showers, an afternoon thunderstorm, overcast, or clear.
 * **After dark**, windows, lanterns, street lamps, torches, lighthouse beams, boat lights and bonfires come on. They throw warm pools of light on the ground (fires flicker) and leave rippling reflections on the water, and the Maldives lagoon glows blue where the waves break. Nights follow the real moon: dark at new moon, and silvery with a moonlit path at full moon.
-* **Comings and goings:** now and then a car pulls over at the kerb and a family gets out, walks down to the sand, rolls out a towel and heads into the sea; later they come back, pack up and drive off into the traffic. Where there's no road, people walk in along a path. More arrive as the beach fills up and more leave as it empties.
+* **Nobody just appears.** Everyone on the beach got there: a car pulls over at the kerb and a family gets out, walks down to the sand, rolls out a towel and swims out to join the swimmers; later they swim back in, pack up and drive off into the traffic. Where there's no road, people walk in off the edge of the scene. Swimmers and snorkelers wade in from their towels and surfers paddle out with their boards, and come back the same way. Beach walkers and surfers riding the waves come and go off the edges of the scene, strollers at the ends of their footpaths, and campers, the food-truck queue and the turtle watchers walk in and out too. They come a few at a time, staggered, so the beach fills over the morning and empties over the evening. Only when a day is played in two minutes does the crowd simply come and go.
 * **Now and then, something happens:** a bigger wave runs up the sand and carries off someone's flip-flops; the wind takes an empty towel down the beach and its owner runs out of the sea after it; a shower blows through; a green sea turtle hauls out at the water's edge to bask; a child digs a sandcastle until the tide takes it; a lifeguard paddles out to a swimmer in trouble; a crew launches an outrigger canoe; someone wades the shallows casting a throw net at dawn or dusk; a tour helicopter flies over. None of them comes round on a schedule, and the beach walkers step around whatever's been put down.
 * **Events:** fireworks over the water on Friday and Saturday nights at nine, and at midnight on New Year's Eve. On Lava Point, a cliff diver jumps at sunset.
 
@@ -165,11 +165,12 @@ tools/snapshot/run.sh --coast maui --date 2026-12-24 --hour 22 --out moon.png # 
 
 Three whole days, as video, are in `docs/timelapse/`.
 
-`tools/physics/run.sh` checks that nothing solid ever passes through anything else: it builds every coast, runs ten minutes of each while the beach fills and empties, and reports any pixel where two things were drawn over each other (or one over a pier, the land, or something on the sand), and anyone stuck in traffic:
+`tools/physics/run.sh` checks that nothing solid ever passes through anything else: it builds every coast, runs ten minutes of each while the beach fills and empties, and reports any pixel where two things were drawn over each other (or one over a pier, the land, or something on the sand), and anyone stuck in traffic. With `--hours` it runs part of a real day at the real pace and also counts anyone who appeared or vanished on the spot instead of walking:
 
 ```sh
 tools/physics/run.sh                                            # every coast, seeds 1–3
 tools/physics/run.sh --coasts waikiki,maui --seeds 1-8 --size 432x280
+tools/physics/run.sh --coasts waikiki --hours 7-12 --step 0.5           # a real morning: the beach filling up
 ```
 
 ## Repository

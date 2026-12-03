@@ -1,6 +1,5 @@
 // The happenings the director chooses from (SceneEvents), each a short story that starts, plays out and ends:
 //
-//   arrive, leave   people come to the beach (by car, or on foot) and set up; later they pack up and go
 //   surge           now and then a bigger wave runs much further up the sand, soaking a towel or two, and a
 //                   pair of flip-flops floats off as it goes back
 //   gust            the wind takes an empty towel down the beach; its owner runs out of the sea after it, brings
@@ -13,6 +12,8 @@
 //   fisher          someone wades along the shallows casting a throw net, at dawn and in the evening
 //   helicopter      a tour helicopter flies over, its shadow sweeping the beach under it
 //
+// (People arriving at the beach and leaving it aren't among them: the crowd sends them, see Happenings.flow.)
+//
 // Each one finds its place when it starts (where there's room, and a way to it clear of everything else) and
 // keeps to it; the director never starts two whose ways would meet, nor two big ones at once.
 
@@ -21,8 +22,6 @@ import Foundation
 extension Happenings {
     static func allKinds() -> [Kind] {
         [
-            Kind(name: "arrive", gap: (25, 80), big: false, weight: { $0.arriveWeight() }, make: { h in h.pickTowel(arriving: true).flatMap { Outing.arrive(h, $0) } }),
-            Kind(name: "leave", gap: (25, 80), big: false, weight: { $0.leaveWeight() }, make: { h in h.pickTowel(arriving: false).flatMap { Outing.leave(h, $0) } }),
             Kind(name: "surge", gap: (180, 480), big: true, weight: { h in h.daytime && h.s.B["surf"].num ?? 0 > 0 ? 0.25 : 0 }, make: Surge.make),
             Kind(name: "gust", gap: (240, 720), big: false, weight: { h in h.daytime && h.now.crowd > 0.2 ? 0.6 * h.now.wind : 0 }, make: Gust.make),
             Kind(name: "squall", gap: (2400, 6000), big: true, weight: { h in h.daytime && h.rainy && h.now.rain < 0.05 && h.now.fog < 0.1 ? 0.12 : 0 }, make: Squall.make),
@@ -85,7 +84,7 @@ extension Happenings {
 
     /// Will no beach walker come within r of any of these places at about the time given (seconds from now)?
     func walkersClear(_ pts: [(P2, Double)], r: Double) -> Bool {
-        for wk in s.walkers where !(wk.vis > now.walkers) {
+        for (wi, wk) in s.walkers.enumerated() where s.walkerOn[wi] {
             for (p, at) in pts {
                 for k in -2...3 {
                     let tau = at + Double(k) * 0.5, x = s.wrapX(wk.x0 + wk.vx * (now.t + tau)), y = wk.path ? wk.y : s.courses[wk.course].at(x)
@@ -218,7 +217,7 @@ final class Gust: Happening {
         var empty: [Int] = []
         for (k, tw) in s.towelsLive.enumerated() where !h.claimed.contains(k) {
             let m = h.mode[k], shown = m >= 2 || (m == 0 && tw.vis <= c)
-            let lying = tw.r[0] < 0.8 && m != 3 && (m == 2 || tw.vis < c * 0.85)
+            let lying = (tw.r[0] < 0.8 || h.lounging.contains(k)) && m != 3
             if shown && !lying { empty.append(k) }
         }
         guard !empty.isEmpty else { return nil }
@@ -412,6 +411,7 @@ final class Rescue: Happening {
     // (the scene stops drawing the swimmer a little before the guard takes them over: it draws its swimmers
     // before the happenings move on, so it only sees the change a frame later)
     override var swimmer: Int { phase == .out && !near(16) ? -1 : si }
+    override var takes: Bather? { Bather(kind: .swimmer, i: si) }
     /// the guard is nearly there
     private var close: Bool { near(15) }
     private func near(_ d: Double) -> Bool { phase != .out || (legs.first.map { $0.s > run.L - d } ?? false) }
@@ -426,12 +426,12 @@ final class Rescue: Happening {
     /// a swimmer not far from the tower, with a clear run from the tower to the water and open sea out to them
     static func make(_ h: Happenings) -> Happening? {
         guard let lg = h.s.lifeguard else { return nil }
-        let front = P2(lg.x + 3, lg.y - 2), c = h.now.crowd
+        let front = P2(lg.x + 3, lg.y - 2)
         let all = h.s.swimmers
         // (on their own: nobody else in the water right by them for the guard to bump into)
         let list = all.indices.filter { i in
             let sw = all[i]
-            return sw.vis < c && sw.board == nil && Num.hypot(sw.x - front.x, sw.y - front.y) < 140
+            return h.bathShown(Bather(kind: .swimmer, i: i)) && sw.board == nil && Num.hypot(sw.x - front.x, sw.y - front.y) < 140
                 && !all.indices.contains { j in j != i && Num.hypot(all[j].x - sw.x, all[j].y - sw.y) < 12 }
                 && !h.s.snorkelers.contains { Num.hypot($0.x - sw.x, $0.y - sw.y) < 16 + $0.drift * 8 }
         }
@@ -561,7 +561,7 @@ final class Canoe: Happening {
 
     /// riding surfers coming along the waves near the canoe in the next few seconds
     private func surfersNear() -> Bool {
-        for sf in h.s.surfers where sf.ride && !(sf.vis > h.now.walkers) {
+        for (fi, sf) in h.s.surfers.enumerated() where sf.ride && h.s.riderOn[fi] {
             for k in 0...10 { let sx = h.s.wrapX(sf.x0 + sf.speed * (h.now.t + Double(k) * 0.5 + sf.ph)); if abs(sx - x) < 12 { return true } }
         }
         return false

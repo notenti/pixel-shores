@@ -255,9 +255,15 @@ final class Traffic {
         let first = lastT < 0
         lastT = t
         sortLoops()
-        // come and go: cars beyond the edges, strollers anywhere they won't land on someone
+        // come and go: cars beyond the edges; strollers there too, or at either end of their footpath (where it
+        // meets a road, a car park, a building), never halfway along it
         for i in agents.indices {
-            let w = want(i) && !agents[i].gone, off = !agents[i].car || first || offscreen(i)
+            let w = want(i) && !agents[i].gone
+            if w && !agents[i].active && !first && !agents[i].car && !offscreen(i) && !atEnd(i) {
+                // (not out yet, so nobody sees them waiting at the end of the path to set off)
+                agents[i].p = i % 2 == 0 ? 0 : loops[agents[i].loop].L
+            }
+            let off = first || offscreen(i) || (!agents[i].car && atEnd(i))
             if agents[i].active && !w && off { vanish(i) }
             else if !agents[i].active && w && off { _ = appear(i) }
         }
@@ -343,6 +349,13 @@ final class Traffic {
     /// Is the stretch [a, b] of loop li clear of every zone?
     func zoneFree(_ li: Int, _ a: Double, _ b: Double) -> Bool { !loops[li].zones.contains { meets(li, $0.a, $0.b, a, b) } }
 
+    /// Is agent i at one end of a footpath it walks out and back along?
+    private func atEnd(_ i: Int) -> Bool {
+        let l = loops[agents[i].loop]
+        guard l.bounce else { return false }
+        let s = Num.modP(agents[i].p, l.Lc)
+        return min(s, abs(s - l.L), l.Lc - s) < 1.2
+    }
     private func offscreen(_ i: Int) -> Bool {
         let q = pose(of: i), r = loops[agents[i].loop].hl + 2
         return q.x < -r || q.y < -r || q.x > Double(W) + r || q.y > Double(H) + r

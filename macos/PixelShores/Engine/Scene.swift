@@ -103,6 +103,10 @@ final class Scene {
     var whales: [Whale] = [], dolphinPod: Pod? = nil, critters: [Critter] = [], pinnipeds: [Pinniped] = []
     var penguins: [Penguin] = [], tortoises: [Tortoise] = [], crabs: [Crab] = []
     var swimmers: [Swimmer] = [], snorkelers: [Snorkeler] = [], surfers: [Surfer] = [], walkers: [Walker] = []
+    /// whether each beach walker is out, which only changes while they're out of sight (see latchWalkers)
+    var walkerOn: [Bool] = []
+    /// the same for the surfers riding the waves (see latchRiders)
+    var riderOn: [Bool] = []
     var cars: [Car] = [], strollers: [Stroller] = [], kites: [Kite] = [], volley: Volley? = nil, birds: [Bird] = []
     var poolSwimmers: [PoolSwimmer] = [], diver: P2? = nil, rockTorches: [P2] = []
     /// street lamps along the roads and the promenade, lit after dark
