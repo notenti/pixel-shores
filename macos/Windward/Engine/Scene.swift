@@ -280,7 +280,7 @@ final class Scene {
         let firstSide: Double = R() < 0.5 ? -1 : 1
         for k in 0..<nh {
             let side = k == 0 ? firstSide : -firstSide
-            let Rr = range(30, 48) * FS * (bk == "krabi" ? 1.3 : 1)
+            let Rr = range(30, 48) * FS
             let cx = side < 0 ? range(-Rr * 0.2, Wd * 0.1) : range(Wd * 0.9, Wd + Rr * 0.2)
             let cy = shoreAt(cx) - Rr * range(0.15, 0.4)
             let ry = Rr * range(0.6, 0.8)

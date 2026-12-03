@@ -4,13 +4,9 @@
 
 [![macOS app](https://github.com/notenti/windward/actions/workflows/macos-app.yml/badge.svg)](https://github.com/notenti/windward/actions/workflows/macos-app.yml)
 
-![Lagoon Villas, late afternoon: a seaplane taxis past the overwater villas while boats, mantas and swimmers move through the lagoon](docs/live.gif)
+![Thirteen Hawaiian beaches drawn from their real OpenStreetMap layouts](docs/hawaii.png)
 
-Windward draws a seaside from above, one pixel at a time, and keeps it alive on your desktop. The tide comes in, boats head out at dawn, the beach fills up by lunch, fog burns off, lights come on at dusk, and some Friday nights there are fireworks. Every place is generated from a seed: sixteen kinds of coast, from a Maui lava point to an Antarctic ice coast, and a new one every day if you like. Thirteen real Hawaiian beaches, drawn from their OpenStreetMap layouts, sit alongside them.
-
-![One Friday on Riviera Cove, from before dawn to after the fireworks, in 12 seconds](docs/day.gif)
-
-*One Friday on Riviera Cove, from before dawn to after the fireworks, in 12 seconds.*
+Windward draws a seaside from above, one pixel at a time, and keeps it alive on your desktop. The tide comes in, boats head out at dawn, the beach fills up by lunch, fog burns off, lights come on at dusk, and some Friday nights there are fireworks. Every place is a real Hawaiian beach: thirteen on Oʻahu and Maui, drawn from their OpenStreetMap layouts, with a different one every day if you like.
 
 ## The Mac app
 
@@ -18,17 +14,17 @@ Windward draws a seaside from above, one pixel at a time, and keeps it alive on 
 
 ### Through the day
 
-* **Light** follows your clock and blends smoothly through blue hour, a pink-gold sunrise, the day, golden hour, sunset and blue hour again. Sunrise and sunset follow the coast's real latitude and today's date: Cornwall is dark by five in December, and Iceland barely gets dark in June.
+* **Light** follows your clock and blends smoothly through blue hour, a pink-gold sunrise, the day, golden hour, sunset and blue hour again. Sunrise and sunset follow the beach's real latitude and today's date.
 * **Shadows move with the sun.** Every palm, tree, hut and building casts a shadow from its height, so shadows swing round and stretch out all afternoon. They're lit by the cool sky, not the warm sun, and they fade under grey skies. A low sun puts a warm edge on roofs and treetops, gilds the clouds, and lays a rippling golden path across the sea.
 * **People** arrive through the morning, crowd the sand after lunch and drift home toward sunset; by dark the beach is empty. Surfers paddle out at dawn and late afternoon, and walkers come out early and at sunset.
 * **Boats keep schedules.** Fishing boats run at dawn and again in the afternoon, tour boats and seaplanes run during the day, and trawlers work through the night with their lights on.
 * **Nothing passes through anything.** Boats steer around piers, villas, rocks, moored boats and swimmers; whales, dolphins and turtles keep to their own water; beach walkers step around towels and seals; and on the real beaches, cars and people on the footpaths take turns at junctions and crossings.
 * **The sea moves:** a 12.4-hour tide moves the waterline up and down the beach, and an afternoon sea breeze adds whitecaps.
 * **Each day has its own weather** suited to the coast: morning fog that burns off by eleven, afternoon cloud, passing showers, an afternoon thunderstorm, overcast, or clear.
-* **After dark**, windows, lanterns, street lamps, torches, lighthouse beams, boat lights and bonfires come on. They throw warm pools of light on the ground (fires flicker) and leave rippling reflections on the water, and the Maldives lagoon glows blue where the waves break. Nights follow the real moon: dark at new moon, and silvery with a moonlit path at full moon.
+* **After dark**, windows, lanterns, street lamps, torches, lighthouse beams, boat lights and bonfires come on. They throw warm pools of light on the ground (fires flicker) and leave rippling reflections on the water. Nights follow the real moon: dark at new moon, and silvery with a moonlit path at full moon.
 * **Nobody just appears.** Everyone on the beach got there: a car pulls over at the kerb and a family gets out, walks down to the sand, rolls out a towel and swims out to join the swimmers; later they swim back in, pack up and drive off into the traffic. Where there's no road, people walk in off the edge of the scene. Swimmers and snorkelers wade in from their towels and surfers paddle out with their boards, and come back the same way. Beach walkers and surfers riding the waves come and go off the edges of the scene, strollers at the ends of their footpaths, and campers, the food-truck queue and the turtle watchers walk in and out too. They come a few at a time, staggered, so the beach fills over the morning and empties over the evening. Only when a day is played in two minutes does the crowd simply come and go.
 * **Now and then, something happens:** a bigger wave runs up the sand and carries off someone's flip-flops; the wind takes an empty towel down the beach and its owner runs out of the sea after it; a shower blows through; a green sea turtle hauls out at the water's edge to bask; a child digs a sandcastle until the tide takes it; a lifeguard paddles out to a swimmer in trouble; a crew launches an outrigger canoe; someone wades the shallows casting a throw net at dawn or dusk; a tour helicopter flies over. None of them comes round on a schedule, and the beach walkers step around whatever's been put down.
-* **Events:** fireworks over the water on Friday and Saturday nights at nine, and at midnight on New Year's Eve. On Lava Point, a cliff diver jumps at sunset.
+* **Events:** fireworks over the water on Friday and Saturday nights at nine, and at midnight on New Year's Eve. At Waimea Bay and Kāʻanapali, a cliff diver jumps off the rock at sunset.
 
 ### Get it
 
@@ -49,7 +45,7 @@ The first time a shore is on your desktop, a note points at the water-waves icon
 
 | | |
 |---|---|
-| **Coast** | any of the sixteen, each with a picture, any coast, or one of the thirteen Hawaiian beaches |
+| **Coast** | any of the thirteen beaches, each with a picture, or any beach |
 | **New place every day** or **Keep this place** | a new place each morning, or keep the one that's showing |
 | **Shuffle**, **Go back** | another place now, or the one before |
 | **Weather** | suits the coast, or pin clear, clouds, morning fog, overcast, showers or storm |
@@ -88,34 +84,11 @@ Each display runs its own scene.
 
 macOS has no public API for animated third-party wallpapers. Like other live-wallpaper apps, Windward puts a click-through window just above the desktop picture and below your icons.
 
-## Sixteen coasts
-
-![Sixteen coasts](docs/coasts.png)
-
-| id | coast | what's there |
-|---|---|---|
-| `maui` | Lava Point · West Maui | lava headland, cliff diver at sunset, humpbacks, outrigger canoes |
-| `riviera` | Riviera Cove · Ligurian coast | beach-club rows of matching umbrellas, terraced village, yachts |
-| `caribbean` | Caribbean Pier · Leeward Antilles | wooden pier, beach bar, stingrays, pelicans |
-| `maldives` | Lagoon Villas · Maldives atoll | overwater villas, seaplane, mantas, glowing waves at night |
-| `krabi` | Karst Bay · Andaman Sea | limestone towers, longtail boats |
-| `oregon` | Haystack Coast · Pacific Northwest | basalt sea stacks, kelp, orcas, driftwood, bonfires |
-| `sydney` | Surf Beach · Eastern Australia | big surf, surfers, flags and lifeguard tower, ocean rock pool |
-| `seychelles` | Granite Cove · Seychelles | pink granite boulders, giant tortoises |
-| `cape` | Penguin Cove · Cape Peninsula | penguin colony, boulders, southern right whales |
-| `baja` | Desert Coast · Baja California | cacti, palapas, gray whales, sea lions |
-| `cyclades` | Cyclades Cove · Aegean islands | whitewashed village with blue domes, fishing caïques |
-| `iceland` | Black Sand · South Iceland | black sand, basalt stacks, puffins, heavy surf |
-| `antarctic` | Ice Coast · Antarctic Peninsula | icebergs and floes, penguins, research station, expedition ship |
-| `costarica` | River Mouth · Pacific Costa Rica | river plume, mangroves, crocodiles, macaws, surfers |
-| `cornwall` | Cornish Cove · Cornwall | hedgerow field patchwork, beach huts, surf |
-| `skeleton` | Skeleton Coast · Namibia | dune ridges, shipwreck in the surf, fur seal colony |
-
-## Thirteen real Hawaiian beaches
+## Thirteen Hawaiian beaches
 
 ![Thirteen Hawaiian beaches drawn from their real OpenStreetMap layouts](docs/hawaii.png)
 
-Besides the invented coasts, Windward draws thirteen real beaches on Oʻahu and Maui. Their coastline, sand, reef, roads, parking lots, buildings, pools and footpaths come from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors, ODbL), turned so the ocean is at the top. Cars drive the real roads with their headlights on after dark. Building windows light up at dusk, and towers throw shadows as long as they are tall.
+Windward draws thirteen real beaches on Oʻahu and Maui. Their coastline, sand, reef, roads, parking lots, buildings, pools and footpaths come from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors, ODbL), turned so the ocean is at the top. Cars drive the real roads with their headlights on after dark. Building windows light up at dusk, and towers throw shadows as long as they are tall.
 
 | id | beach | what's there |
 |---|---|---|
@@ -133,7 +106,7 @@ Besides the invented coasts, Windward draws thirteen real beaches on Oʻahu and 
 | `hookipa` | Hoʻokipa · North Shore Maui | windsurfers, surfers, dozens of honu hauled out on the sand |
 | `waianapanapa` | Waiʻānapanapa · Hāna Coast | black-sand cove, lava cliffs, jungle trails |
 
-"Any coast" picks only from the invented coasts. Choose a Hawaiian beach from the **Hawaiian beaches** submenu.
+"Any beach" picks from all thirteen.
 
 To refresh the map data or add a beach, edit `tools/beaches.json` and run the two scripts. They're [uv](https://docs.astral.sh/uv/) scripts, and the repo pins uv with [Hermit](https://cashapp.github.io/hermit/), so activating the environment is all the setup there is:
 
@@ -166,18 +139,16 @@ To see a place without running the app, `tools/snapshot/run.sh` renders a frame 
 
 ```sh
 tools/snapshot/run.sh --coast waikiki --hour 16.5 --out waikiki.png
-tools/snapshot/run.sh --coast cornwall --seed 12 --weather storm --hour 15 --scale 2 --out storm.png
-tools/snapshot/run.sh --coast riviera --hours 15:19:0.25 --out frames/      # a run of hours, one PNG each
-tools/snapshot/run.sh --coast maui --date 2026-12-24 --hour 22 --out moon.png # another day (a full moon)
+tools/snapshot/run.sh --coast pipeline --seed 12 --weather storm --hour 15 --scale 2 --out storm.png
+tools/snapshot/run.sh --coast hanauma --hours 15:19:0.25 --out frames/      # a run of hours, one PNG each
+tools/snapshot/run.sh --coast kaanapali --date 2026-12-24 --hour 22 --out moon.png # another day (a full moon)
 ```
-
-Three whole days, as video, are in `docs/timelapse/`.
 
 `tools/physics/run.sh` checks that nothing solid ever passes through anything else: it builds every coast, runs ten minutes of each while the beach fills and empties, and reports any pixel where two things were drawn over each other (or one over a pier, the land, or something on the sand), and anyone stuck in traffic. With `--hours` it runs part of a real day at the real pace and also counts anyone who appeared or vanished on the spot instead of walking:
 
 ```sh
 tools/physics/run.sh                                            # every coast, seeds 1–3
-tools/physics/run.sh --coasts waikiki,maui --seeds 1-8 --size 432x280
+tools/physics/run.sh --coasts waikiki,napili --seeds 1-8 --size 432x280
 tools/physics/run.sh --coasts waikiki --hours 7-12 --step 0.5           # a real morning: the beach filling up
 ```
 
@@ -187,7 +158,7 @@ tools/physics/run.sh --coasts waikiki --hours 7-12 --step 0.5           # a real
 |---|---|
 | `macos/Windward/main.swift` | the app: menu bar, settings, the wallpaper windows and the frame timer |
 | `macos/Windward/Engine/` | the engine: `Scene*.swift` builds a place and moves what's in it, `Live.swift` runs its day, `Engine.swift` drives a display and the GPU, and `Windward.metal` draws the pixels |
-| `macos/Windward/Data/` | `coasts.json` (the sixteen coasts, times of day and weather) and `sites.json` (the real beaches' maps) |
+| `macos/Windward/Data/` | `coasts.json` (the coasts, times of day and weather) and `sites.json` (the real beaches' maps) |
 | `macos/build.sh`, `macos/Info.plist`, `macos/AppIcon.iconset` | the build |
 | `tools/beaches.json`, `tools/fetch_osm.py`, `tools/build_sites.py` | the real beaches' OpenStreetMap data (uv scripts) |
 | `bin/` | [Hermit](https://cashapp.github.io/hermit/): the repo's pinned tools (uv) |

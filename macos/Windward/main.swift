@@ -13,26 +13,8 @@ import IOKit.ps
 
 // MARK: - Settings
 
-let COASTS: [(id: String, name: String, place: String)] = [
-    ("maui", "Lava Point", "West Maui"),
-    ("riviera", "Riviera Cove", "Ligurian coast"),
-    ("caribbean", "Caribbean Pier", "Leeward Antilles"),
-    ("maldives", "Lagoon Villas", "Maldives atoll"),
-    ("krabi", "Karst Bay", "Andaman Sea"),
-    ("oregon", "Haystack Coast", "Pacific Northwest"),
-    ("sydney", "Surf Beach", "Eastern Australia"),
-    ("seychelles", "Granite Cove", "Seychelles"),
-    ("cape", "Penguin Cove", "Cape Peninsula"),
-    ("baja", "Desert Coast", "Baja California"),
-    ("cyclades", "Cyclades Cove", "Aegean islands"),
-    ("iceland", "Black Sand", "South Iceland"),
-    ("antarctic", "Ice Coast", "Antarctic Peninsula"),
-    ("costarica", "River Mouth", "Pacific Costa Rica"),
-    ("cornwall", "Cornish Cove", "Cornwall"),
-    ("skeleton", "Skeleton Coast", "Namibia"),
-]
 // real Hawaiian beaches, drawn from OpenStreetMap layouts (Data/sites.json)
-let HAWAII: [(id: String, name: String, place: String)] = [
+let COASTS: [(id: String, name: String, place: String)] = [
     ("waikiki", "Waikīkī Beach", "Honolulu · Oʻahu"),
     ("hanauma", "Hanauma Bay", "Southeast Oʻahu"),
     ("lanikai", "Lanikai Beach", "Windward Oʻahu"),
@@ -580,17 +562,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // the place: which coast, and whether it changes each morning or stays
         menu.addItem(header("Place"))
         let coast = NSMenu()
-        coast.addItem(coastItem("Any invented coast", "A different one of the sixteen", symbol: "shuffle", id: "auto"))
-        coast.addItem(coastItem("Any Hawaiian beach", "A different one of the thirteen", symbol: "sun.horizon", id: "hawaii"))
+        coast.addItem(coastItem("Any beach", "A different one of the \(COASTS.count)", symbol: "shuffle", id: "auto"))
         coast.addItem(.separator())
         for c in COASTS { coast.addItem(coastItem(c.name, c.place, id: c.id)) }
-        coast.addItem(.separator())
-        let hawaii = NSMenu()
-        for c in HAWAII { hawaii.addItem(coastItem(c.name, c.place, id: c.id)) }
-        let hawaiiItem = coast.addItem(withTitle: "Hawaiian beaches", action: nil, keyEquivalent: "")
-        hawaiiItem.image = Previews.symbol("map")
-        hawaiiItem.submenu = hawaii
-        if HAWAII.contains(where: { $0.id == Settings.coast }) { hawaiiItem.state = .mixed }
         let coastTop = submenu("Coast", coast)
         coastTop.image = NSImage(systemSymbolName: "water.waves", accessibilityDescription: nil)
         menu.addItem(coastTop)

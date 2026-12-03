@@ -65,10 +65,9 @@ struct WeatherPlan {
 
 enum Daylight {
     /// latitude of each coast, so daylight follows the real season there
-    static let LAT: [String: Double] = ["maui": 20.9, "riviera": 44.3, "caribbean": 12.2, "maldives": 4.2, "krabi": 8.0, "oregon": 45.9, "sydney": -33.9,
-        "seychelles": -4.6, "cape": -34.2, "baja": 24.1, "cyclades": 36.9, "iceland": 63.4, "antarctic": -64.8, "costarica": 9.6, "cornwall": 50.2,
-        "skeleton": -20.0, "waikiki": 21.3, "hanauma": 21.3, "lanikai": 21.4, "makapuu": 21.3, "waimea": 21.6, "pipeline": 21.7, "laniakea": 21.6,
-        "mokuleia": 21.6, "kaanapali": 20.9, "napili": 21.0, "makena": 20.6, "hookipa": 20.9, "waianapanapa": 20.8]
+    static let LAT: [String: Double] = ["waikiki": 21.3, "hanauma": 21.3, "lanikai": 21.4, "makapuu": 21.3,
+        "waimea": 21.6, "pipeline": 21.7, "laniakea": 21.6, "mokuleia": 21.6, "kaanapali": 20.9, "napili": 21.0, "makena": 20.6,
+        "hookipa": 20.9, "waianapanapa": 20.8]
 
     /// approximate sunrise and sunset (local clock hours) for a latitude and date; polar days are kept drawable
     static func sunTimes(_ lat: Double, _ date: Date) -> (Double, Double) {
@@ -297,7 +296,7 @@ final class LiveScene {
         live.wshade = shadows
         s.draw(tAnim, live, gp)
         // fireworks add light, so they go into a layer the shader adds on top; cleared while they last
-        let fw = opts.fireworks && biome != "antarctic" && Daylight.fireworksOn(date, h) && lights > 0.6
+        let fw = opts.fireworks && Daylight.fireworksOn(date, h) && lights > 0.6
         let N = opts.W * opts.H
         if fireworksUsed { fireworksBuf.update(repeating: 0, count: N) }
         fireworksUsed = fw

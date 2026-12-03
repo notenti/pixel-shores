@@ -490,7 +490,7 @@ extension Scene {
             y = y0 - 6
             while y < y0 { var x = x0 - 5; while x < x0 + w + 5 {
                 oset(x, y, (y == y0 - 6 || x == x0 - 5 || x == x0 + w + 4) ? RGB(118, 84, 54) : (Num.mod(y, 2) != 0 ? RGB(168, 124, 82) : RGB(150, 108, 70))); x += 1 }; y += 1 }
-            let types = bk == "caribbean" ? ["panga", "sailboat", "rowboat", "catamaranMoored"] : ["rowboat", "panga"]
+            let types = ["rowboat", "panga"]
             for k in 0..<3 {
                 let side: Double = k % 2 != 0 ? 1 : -1, ty = pick(types), yy = y0 + 6 + Double(k) * 12
                 if yy < y1 - 10 {

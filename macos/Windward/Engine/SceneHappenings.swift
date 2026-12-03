@@ -36,10 +36,10 @@ extension Happenings {
     }
 
     var daytime: Bool { now.lights < 0.3 }
-    /// Hawaii: the real beaches, and the Maui coast
-    var hawaiian: Bool { s.site != nil || s.bk == "maui" }
+    /// Hawaii: the real beaches
+    var hawaiian: Bool { s.site != nil }
     /// warm water, where people fish with throw nets
-    var warm: Bool { hawaiian || ["caribbean", "seychelles", "maldives", "krabi", "costarica"].contains(s.bk) }
+    var warm: Bool { hawaiian }
     /// where turtles come ashore
     var turtles: Bool { hawaiian || s.B["animals"]["basking"].truthy || s.B["animals"]["monk"].truthy }
     /// where showers blow through

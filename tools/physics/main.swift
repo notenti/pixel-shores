@@ -3,7 +3,7 @@
 // the land, or something put down on the sand) were drawn over each other. No GPU needed.
 //
 //   tools/physics/run.sh                                     every coast, seeds 1-3, 10 minutes each
-//   tools/physics/run.sh --coasts waikiki,maui --seeds 1-8 --minutes 30 --crowd 1
+//   tools/physics/run.sh --coasts waikiki,napili --seeds 1-8 --minutes 30 --crowd 1
 //   tools/physics/run.sh --coasts waikiki --hours 7-12 --step 0.5        a real morning, at the real pace
 //
 // With --hours the clock runs from one hour to the other in real time and the beach fills and empties as

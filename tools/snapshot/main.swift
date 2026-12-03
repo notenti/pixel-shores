@@ -2,8 +2,8 @@
 // at a place without running the app.
 //
 //   tools/snapshot/run.sh --coast waikiki --hour 16.5 --out waikiki.png
-//   tools/snapshot/run.sh --coast cornwall --seed 12 --weather storm --hour 15 --size 864x559 --scale 2 --out storm.png
-//   tools/snapshot/run.sh --coast riviera --hours 7:10:0.25 --out frames/   (one PNG per hour, 0000.png on)
+//   tools/snapshot/run.sh --coast pipeline --seed 12 --weather storm --hour 15 --size 864x559 --scale 2 --out storm.png
+//   tools/snapshot/run.sh --coast hanauma --hours 7:10:0.25 --out frames/   (one PNG per hour, 0000.png on)
 //   tools/snapshot/run.sh --coast maui --date 2026-12-24 --hour 22 --out full-moon.png   (a day other than today)
 //
 // --size is the art grid (a 16" MacBook Pro's screen is 864×559 at the app's standard pixel size),
