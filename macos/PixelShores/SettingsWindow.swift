@@ -79,37 +79,76 @@ final class SettingsWindowController: NSWindowController {
     }
 }
 
-/// Shown once, from the menu bar icon, on first launch.
+/// Shown from the menu bar icon once the first shore is on the desktop, until it has been seen.
 @MainActor
 final class WelcomeViewController: NSViewController {
+    private let place: String?
     private let close: () -> Void
+    private let login = NSSwitch()
 
-    init(close: @escaping () -> Void) {
+    /// `place` is what's on the desktop now, "Riviera Cove · Ligurian coast".
+    init(place: String?, close: @escaping () -> Void) {
+        self.place = place
         self.close = close
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func loadView() {
+        let width: CGFloat = 280
         let title = NSTextField(labelWithString: "Your shore is on the desktop")
-        title.font = .systemFont(ofSize: NSFont.systemFontSize + 1, weight: .semibold)
-        let body = NSTextField(wrappingLabelWithString: "Pixel Shores lives here in the menu bar. Click the waves any time to change the coast or the weather, shuffle to a new place, or pause it.")
-        body.preferredMaxLayoutWidth = 260
-        let login = NSButton(title: "Open at Login", target: self, action: #selector(openAtLogin))
-        login.keyEquivalent = "\r"
-        let later = NSButton(title: "Not Now", target: self, action: #selector(notNow))
-        let buttons = NSStackView(views: [later, login])
-        buttons.spacing = 8
-        let stack = NSStackView(views: [title, body, buttons])
+        title.font = .systemFont(ofSize: NSFont.systemFontSize + 2, weight: .semibold)
+        var views: [NSView] = [title]
+        let today = place.map { NSTextField(labelWithString: "Today: " + $0) }
+        if let today {
+            today.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            today.textColor = .secondaryLabelColor
+            today.lineBreakMode = .byTruncatingTail
+            views.append(today)
+        }
+        let body = NSTextField(wrappingLabelWithString: "Pixel Shores lives here in the menu bar. Click the waves to pick a coast, change the weather or watch a whole day go by. A new place arrives every morning.")
+        body.preferredMaxLayoutWidth = width
+        views.append(body)
+
+        // Open at Login, off until you turn it on
+        login.state = LoginItem.isOn ? .on : .off
+        login.target = self; login.action = #selector(toggleLogin)
+        login.controlSize = .small
+        let loginLabel = NSTextField(labelWithString: "Open at Login")
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        let loginRow = NSStackView(views: [loginLabel, spacer, login])
+        loginRow.alignment = .centerY
+        views.append(loginRow)
+
+        let done = NSButton(title: "Got It", target: self, action: #selector(gotIt))
+        done.keyEquivalent = "\r"
+        done.bezelColor = .controlAccentColor
+        views.append(done)
+
+        let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 8
+        stack.spacing = 4
+        if let today {
+            stack.setCustomSpacing(10, after: today)
+            today.widthAnchor.constraint(lessThanOrEqualToConstant: width).isActive = true
+        }
         stack.setCustomSpacing(14, after: body)
+        stack.setCustomSpacing(16, after: loginRow)
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        buttons.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -16).isActive = true
+        // the popover takes its size from this view, so say how wide it is; every row spans it
+        stack.widthAnchor.constraint(equalToConstant: width + 32).isActive = true
+        for row in [body, loginRow, done] {
+            row.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: 16).isActive = true
+            row.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -16).isActive = true
+        }
         view = stack
     }
 
-    @objc private func openAtLogin() { LoginItem.set(true); close() }
-    @objc private func notNow() { close() }
+    @objc private func toggleLogin() {
+        LoginItem.set(login.state == .on)
+        login.state = LoginItem.isOn ? .on : .off
+    }
+    @objc private func gotIt() { close() }
 }

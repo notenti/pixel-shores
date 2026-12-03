@@ -45,18 +45,25 @@ Either way you get one universal app for Apple silicon and Intel Macs.
 
 ### The menu
 
-Click the water-waves icon in the menu bar to choose:
+The first time a shore is on your desktop, a note points at the water-waves icon in the menu bar. Click it to see where you are and the weather now, and to choose:
 
 | | |
 |---|---|
-| **Coast** | any of the sixteen, any coast, or one of the thirteen Hawaiian beaches |
-| **Place** | a new place every day, keep today's, or shuffle to another |
+| **Coast** | any of the sixteen, each with a picture, any coast, or one of the thirteen Hawaiian beaches |
+| **New place every day** or **Keep this place** | a new place each morning, or keep the one that's showing |
+| **Shuffle**, **Go back** | another place now, or the one before |
 | **Weather** | suits the coast, or pin clear, clouds, morning fog, overcast, showers or storm |
+| **Play a day** | the whole day in 2 minutes, or just the day's happenings |
+| **Show time and weather**, **Pause**, **Quit** | |
+
+**Settings…** (⌘,) holds the set-once options:
+
+| | |
+|---|---|
 | **Pixel size** | chunky, standard or fine |
-| **Frame rate** | 4, 6, 10 or 15 frames per second (10 by default) |
-| **On battery** | no change (the default), slow down to 4 frames a second, or pause |
-| **Extras** | a time-and-weather overlay, and "Play a day in 2 minutes" |
-| **Pause**, **Open at Login**, **Quit** | |
+| **Smoothness** | 4, 6, 10 or 15 frames per second (10 by default) |
+| **On battery** | keep running (the default), slow down to 4 frames a second, or pause |
+| **Open at Login** | |
 
 ### Performance
 

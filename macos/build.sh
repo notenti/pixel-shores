@@ -24,6 +24,8 @@ fi
 # the coasts, times of day and weather, the real beaches, and the GPU kernel (compiled at launch)
 cp macos/PixelShores/Data/coasts.json macos/PixelShores/Data/sites.json "$APP/Contents/Resources/Data/"
 cp macos/PixelShores/Engine/Shores.metal "$APP/Contents/Resources/"
+# the little picture of each coast in the menu (tools/previews.sh renders them)
+cp -R macos/Previews "$APP/Contents/Resources/Previews"
 iconutil -c icns macos/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 
 # ad-hoc signature so macOS will run a locally built app
