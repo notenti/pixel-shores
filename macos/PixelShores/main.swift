@@ -592,8 +592,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
             watchTop.image = NSImage(systemSymbolName: "play.circle", accessibilityDescription: nil)
             menu.addItem(watchTop)
         }
-        let hud = item("Show time and weather", #selector(toggleHUD(_:)), nil, Settings.hud)
-        hud.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
+        let hud = item("Show conditions on the desktop", #selector(toggleHUD(_:)), nil, Settings.hud)
+        hud.image = NSImage(systemSymbolName: "text.below.photo", accessibilityDescription: nil)
+        hud.toolTip = "The place, the light, weather, sunrise and sunset, the crowd and the tide, in the corner of the desktop"
         menu.addItem(hud)
         let pause = item(userPaused ? "Resume" : "Pause", #selector(togglePause(_:)), nil, false)
         pause.image = NSImage(systemSymbolName: userPaused ? "play" : "pause", accessibilityDescription: nil)

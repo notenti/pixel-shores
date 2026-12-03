@@ -54,7 +54,8 @@ The first time a shore is on your desktop, a note points at the water-waves icon
 | **Shuffle**, **Go back** | another place now, or the one before |
 | **Weather** | suits the coast, or pin clear, clouds, morning fog, overcast, showers or storm |
 | **Play a day** | the whole day in 2 minutes, or just the day's happenings |
-| **Show time and weather**, **Pause**, **Quit** | |
+| **Show conditions on the desktop** | the place, light, weather, sunrise and sunset, crowd and tide in a corner of the desktop (and the scene's clock while a day plays) |
+| **Pause**, **Quit** | |
 
 **Settings…** (⌘,) holds the set-once options:
 
