@@ -373,6 +373,22 @@ enum PowerSource {
     }
 }
 
+// MARK: - Lock screen
+
+/// Whether the lock screen is up, and the notifications when it or the screen saver comes and goes.
+enum ScreenLock {
+    static let locked = Notification.Name("com.apple.screenIsLocked")
+    static let unlocked = Notification.Name("com.apple.screenIsUnlocked")
+    static let saverStarted = Notification.Name("com.apple.screensaver.didstart")
+    static let saverStopped = Notification.Name("com.apple.screensaver.didstop")
+
+    /// For launching while locked (Open at Login with a slow login, say), before any notification arrives.
+    static func isLocked() -> Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
+    }
+}
+
 // MARK: - App
 
 @MainActor
@@ -381,6 +397,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     private var statusItem: NSStatusItem!
     private var userPaused = false
     private var screensAsleep = false
+    /// The lock screen covers the desktop, but the displays stay awake behind it until they time out.
+    private var screenLocked = ScreenLock.isLocked()
+    /// Likewise a screen saver, which may run before the lock screen or without one.
+    private var screenSaverRunning = false
+    private var hidden: Bool { screensAsleep || screenLocked || screenSaverRunning }
     private var pendingScreenCheck: DispatchWorkItem?
     private var onBattery = PowerSource.onBattery()
     private var preview = Preview.none
@@ -406,6 +427,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
         ws.addObserver(self, selector: #selector(displaysWoke), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         ws.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(powerChanged), name: ProcessInfo.thermalStateDidChangeNotification, object: nil)
+        // the lock screen and the screen saver have no NSWorkspace notifications; the system posts these
+        let dnc = DistributedNotificationCenter.default()
+        dnc.addObserver(self, selector: #selector(screenDidLock), name: ScreenLock.locked, object: nil)
+        dnc.addObserver(self, selector: #selector(screenDidUnlock), name: ScreenLock.unlocked, object: nil)
+        dnc.addObserver(self, selector: #selector(screenSaverStarted), name: ScreenLock.saverStarted, object: nil)
+        dnc.addObserver(self, selector: #selector(screenSaverStopped), name: ScreenLock.saverStopped, object: nil)
         nc.addObserver(self, selector: #selector(powerChanged), name: PowerSource.changed, object: nil)
         PowerSource.startWatching()
 
@@ -418,7 +445,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     /// Every limit only ever lowers the rate.
     private func runState() -> (fps: Int?, note: String?) {
         if userPaused { return (nil, "Paused") }
-        if screensAsleep { return (nil, nil) }
+        // nobody can see the desktop: stop, but not as "Paused", since the user didn't ask for it
+        if hidden { return (nil, nil) }
         var fps = Settings.fps
         var why: [String] = []
         if onBattery {
@@ -466,7 +494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     /// fullscreen app on top, another Space) is skipped; when none is visible the timer stops.
     private func updatePause() {
         let state = runState(), fps = state.fps
-        updateIcon(paused: fps == nil && !screensAsleep)
+        updateIcon(paused: fps == nil && !hidden)
         let states = windows.map { ($0.display!, fps == nil || !$0.occlusionState.contains(.visible)) }
         Engine.queue.async {
             for (d, paused) in states {
@@ -526,6 +554,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
     }
     @objc private func displaysSlept() { screensAsleep = true; updatePause() }
     @objc private func displaysWoke() { screensAsleep = false; updatePause() }
+    @objc private func screenDidLock() { screenLocked = true; updatePause() }
+    @objc private func screenDidUnlock() { screenLocked = false; updatePause() }
+    @objc private func screenSaverStarted() { screenSaverRunning = true; updatePause() }
+    @objc private func screenSaverStopped() { screenSaverRunning = false; updatePause() }
     @objc private func spaceChanged() { updatePause() }
     @objc private func occlusionChanged(_ n: Notification) { updatePause() }
 
