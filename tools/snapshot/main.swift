@@ -3,6 +3,8 @@
 //
 //   tools/snapshot/run.sh --coast waikiki --hour 16.5 --out waikiki.png
 //   tools/snapshot/run.sh --coast cornwall --seed 12 --weather storm --hour 15 --size 864x559 --scale 2 --out storm.png
+//   tools/snapshot/run.sh --coast riviera --hours 7:10:0.25 --out frames/   (one PNG per hour, 0000.png on)
+//   tools/snapshot/run.sh --coast maui --date 2026-12-24 --hour 22 --out full-moon.png   (a day other than today)
 //
 // --size is the art grid (a 16" MacBook Pro's screen is 864×559 at the app's standard pixel size),
 // --scale enlarges each art pixel to a block of that many pixels.
@@ -22,36 +24,57 @@ while let k = args.popFirst() {
 let dims = opt["size"]!.split(separator: "x").compactMap { Int($0) }
 guard dims.count == 2, let hour = Double(opt["hour"]!), let k = Int(opt["scale"]!), k >= 1 else { print("bad --size, --hour or --scale"); exit(1) }
 let (W, H) = (dims[0], dims[1])
+// --hours from:to:step renders a run of hours into the directory --out, the animation carrying on between them
+var hours: [Double] = [hour]
+if let hs = opt["hours"] {
+    let p = hs.split(separator: ":").compactMap { Double($0) }
+    guard p.count == 3, p[2] > 0 else { print("bad --hours, want from:to:step"); exit(1) }
+    hours = stride(from: p[0], through: p[1] + 1e-9, by: p[2]).map { $0 }
+    try? FileManager.default.createDirectory(atPath: opt["out"]!, withIntermediateDirectories: true)
+}
 
 guard let engine = Engine.queue.sync(execute: { Engine(resources: resources) }) else { print("couldn't load the engine from \(resources.path)"); exit(1) }
 let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: W, height: H, mipmapped: false)
 desc.usage = [.shaderWrite, .shaderRead]; desc.storageMode = .shared
 let tex = Shader.current!.device.makeTexture(descriptor: desc)!
-Engine.queue.sync {
-    engine.set(["W": W, "H": H, "coast": opt["coast"]!, "seed": opt["seed"]!, "weather": opt["weather"]!, "hour": hour, "speed": 1])
+var settings: [String: Any] = ["W": W, "H": H, "coast": opt["coast"]!, "seed": opt["seed"]!, "weather": opt["weather"]!, "hour": hour, "speed": 1]
+if let d = opt["date"] {
+    let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"
+    guard let date = f.date(from: d + " 12:00") else { print("bad --date, want YYYY-MM-DD"); exit(1) }
+    settings["date"] = date.timeIntervalSince1970
 }
+Engine.queue.sync { engine.set(settings) }
 // draw for a few seconds of animation, leaving the engine's queue free so the times of day the light blends
 // between can finish building in the background
 var now = 0.0, frame: Engine.Frame?
-for _ in 0..<Int((Double(opt["settle"]!) ?? 3) * 10) {
-    now += 100
-    frame = Engine.queue.sync { _ = engine.work(budgetMs: 12); return engine.frame(nowMs: now, wantHud: true, into: tex) }
-    Thread.sleep(forTimeInterval: 0.05)
+func draw(_ seconds: Double) {
+    for _ in 0..<max(1, Int(seconds * 10)) {
+        now += 100
+        frame = Engine.queue.sync { _ = engine.work(budgetMs: 12); return engine.frame(nowMs: now, wantHud: true, into: tex) }
+        Thread.sleep(forTimeInterval: 0.05)
+    }
 }
-
-var px = [UInt8](repeating: 0, count: W * H * 4)
-tex.getBytes(&px, bytesPerRow: W * 4, from: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0)
-// B, G, R, A to R, G, B, A, each art pixel a k×k block
-let OW = W * k, OH = H * k
-var big = [UInt8](repeating: 255, count: OW * OH * 4)
-for y in 0..<OH { for x in 0..<OW {
-    let s = ((y / k) * W + x / k) * 4, d = (y * OW + x) * 4
-    big[d] = px[s + 2]; big[d + 1] = px[s + 1]; big[d + 2] = px[s]
-} }
-let ctx = CGContext(data: &big, width: OW, height: OH, bitsPerComponent: 8, bytesPerRow: OW * 4,
-                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-let url = URL(fileURLWithPath: opt["out"]!)
-guard let dst = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { print("can't write \(url.path)"); exit(1) }
-CGImageDestinationAddImage(dst, ctx.makeImage()!, nil)
-CGImageDestinationFinalize(dst)
-print("\(url.path): \(frame?.hud?.replacingOccurrences(of: "\n", with: " · ") ?? "")")
+func save(_ path: String) {
+    var px = [UInt8](repeating: 0, count: W * H * 4)
+    tex.getBytes(&px, bytesPerRow: W * 4, from: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0)
+    // B, G, R, A to R, G, B, A, each art pixel a k×k block
+    let OW = W * k, OH = H * k
+    var big = [UInt8](repeating: 255, count: OW * OH * 4)
+    for y in 0..<OH { for x in 0..<OW {
+        let s = ((y / k) * W + x / k) * 4, d = (y * OW + x) * 4
+        big[d] = px[s + 2]; big[d + 1] = px[s + 1]; big[d + 2] = px[s]
+    } }
+    let ctx = CGContext(data: &big, width: OW, height: OH, bitsPerComponent: 8, bytesPerRow: OW * 4,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    let url = URL(fileURLWithPath: path)
+    guard let dst = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { print("can't write \(url.path)"); exit(1) }
+    CGImageDestinationAddImage(dst, ctx.makeImage()!, nil)
+    CGImageDestinationFinalize(dst)
+    print("\(url.path): \(frame?.hud?.replacingOccurrences(of: "\n", with: " · ") ?? "")")
+}
+let settle = Double(opt["settle"]!) ?? 3
+for (n, h) in hours.enumerated() {
+    Engine.queue.sync { engine.set(["hour": h]) }
+    draw(n == 0 ? settle : min(settle, 0.6))
+    save(opt["hours"] == nil ? opt["out"]! : (opt["out"]! as NSString).appendingPathComponent(String(format: "%04d.png", n)))
+}

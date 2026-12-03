@@ -1,10 +1,11 @@
 // Pixel Shores: every per-pixel effect of a live frame, in one compute kernel.
 //
 // It draws one pixel of the frame, in order: the background, towels, the water surface
-// (caustics, surf, swash, rock foam, whitecaps, extra foam, shadows), the foam line on the sand, the
+// (caustics, surf, swash, rock foam, whitecaps, extra foam), the foam line on the sand, the
 // sprite layers and the fixed structure and canopy layers between them, clouds and fog, rain, the light
-// grade, lightning, lights, glowing wave crests and fireworks. Colours stay on the engine's 0–255 scale
-// and are truncated after each step, as the engine's sprite layers are.
+// grade (sunlight, or the sky's light in shadow), lamplight on the ground, the sky on the water, lightning,
+// lights, glowing wave crests and fireworks. Colours stay on the engine's 0–255 scale and are truncated
+// after each step, as the engine's sprite layers are.
 //
 // The app compiles this at launch and puts `#define U_<name> <index>` lines in front, from the engine's
 // list of shader inputs (GU in SceneDraw.swift), so they're named in one place only. It is a compute kernel rather than a
@@ -74,14 +75,14 @@ kernel void shoresKernel(texture2d<float, access::write> target [[texture(0)]],
                                device const uint*   palmInfo  [[buffer(24)]],
                                device const uint*   palmAtlas [[buffer(25)]],
                                device const uchar*  palmPose  [[buffer(26)]],
-                               device const uint*   LrainGPU  [[buffer(27)]])
+                               device const uint*   LrainGPU  [[buffer(27)]],
+                               device const uint*   lmap      [[buffer(28)]])
 {
     const int W = int(U[U_W]), H = int(U[U_H]);
     const int x = int(gid.x), y = int(gid.y);
     if (x >= W || y >= H || gid.x >= target.get_width() || gid.y >= target.get_height()) return;
     const int i = y * W + x;
     const float3 FOAM = float3(U[U_foamR], U[U_foamG], U[U_foamB]);
-    const float3 SHADOW = float3(U[U_shadowR], U[U_shadowG], U[U_shadowB]);
     const float surfZone = U[U_surfZone], surfAmp = U[U_surfAmp];
     const uchar fl = flags[i];
 
@@ -153,7 +154,6 @@ kernel void shoresKernel(texture2d<float, access::write> target [[texture(0)]],
                 }
             }
             if ((fl & 4u) && precise::sin(U[U_s26] + float(x) * 0.4 + float(y) * 0.3) > 0.0) c = mixP(c, FOAM, 0.75);
-            if (wsh[i]) c = mixP(c, SHADOW, U[U_amt] * 0.9);
         }
     } else if (T[i] == 1 && !(fl & 8u)) {
         // the wet line and foam where the swash runs up the sand
@@ -163,8 +163,38 @@ kernel void shoresKernel(texture2d<float, access::write> target [[texture(0)]],
             c = float(y) >= s + run - 1.0 ? packc(FOAM) : mixP(c, float3(U[U_wc0R], U[U_wc0G], U[U_wc0B]), 0.5);
     }
 
+    // the sky on the water: an all-over tint, and a path of light toward a low sun (or the moon) broken up
+    // into short dashes by the ripples; wet sand at the water's edge shines a little too. Added after the
+    // light of the time of day, so the sea keeps its colour under it.
+    // how deep in shadow the ground (or the water) is here: lit by the sky instead of the sun, below
+    float shadowK = float(wsh[i]) / 255.0;
+    float sheen = 0.0;
+    const float sheenBase = U[U_sheenBase], sheenPath = U[U_sheenPath];
+    if ((sheenBase > 0.0 || sheenPath > 0.0) && wsh[i] < 60) {
+        const bool wetSand = dn < 0.0 && T[i] == 1 && float(y) < shore[x] + 5.0;
+        if (dn >= 0.0 || wetSand) {
+            const float px = float(x) - U[U_gcx], py = float(y) - U[U_gcy];
+            const float a = px * U[U_gdx] + py * U[U_gdy], q = py * U[U_gdx] - px * U[U_gdy];
+            // a broad, soft-edged region toward the sun, broken up by slow swells drifting across it, so it never
+            // reads as one smooth patch; most of its light is in scattered glints, with only a faint glow between
+            const float w = precise::exp(-(a * a * U[U_gia] + q * q * U[U_gic]) * 0.45);
+            const float T = U[U_sparkT];
+            const float sw = 0.5 + 0.25 * precise::sin(float(x) * 0.09 + float(y) * 0.21 + T * 0.5) + 0.25 * precise::sin(float(x) * 0.05 - float(y) * 0.13 - T * 0.35);
+            const float env = w * (0.3 + 0.95 * sw * sw);
+            if (wetSand) sheen = (sheenBase + sheenPath * env * 0.5) * (1.0 - (float(y) - shore[x]) / 5.0);
+            else {
+                const bool glint = hash2((x + int(y) * 3) >> 1, y, int(T * 2.5)) < env * 0.3;
+                sheen = sheenBase + sheenPath * (env * 0.3 + (glint ? 1.2 * min(1.0, env + 0.3) : 0.0));
+            }
+        }
+    }
+
     // --- things that move, between the fixed structures and the tree canopy ---
     c = over(c, Lunder[i]);
+    if (Lunder[i]) sheen *= 1.0 - 0.7 * float(Lunder[i] >> 24) / 255.0;
+    if (overS[i] || Lmid[i] || canopy[i] || Ltop[i]) sheen = 0.0;
+    if (overS[i] || canopy[i]) shadowK = 0.0;
+    shadowK *= (1.0 - float(Lmid[i] >> 24) / 255.0) * (1.0 - float(Ltop[i] >> 24) / 255.0);
     if (overS[i]) c = unpackc(overS[i]);
     c = over(c, Lmid[i]);
     if (canopy[i]) c = unpackc(canopy[i]);
@@ -175,12 +205,13 @@ kernel void shoresKernel(texture2d<float, access::write> target [[texture(0)]],
         const int px = x - int(inf[0]), py = y - int(inf[1]), bw = int(inf[2]), bh = int(inf[3]);
         if (px < 0 || py < 0 || px >= bw || py >= bh) continue;
         const uint col = palmAtlas[inf[4] + uint(palmPose[p]) * uint(bw * bh) + uint(py * bw + px)];
-        if (col) c = unpackc(col);
+        if (col) { c = unpackc(col); sheen = 0.0; shadowK = 0.0; }
     }
     c = over(c, Ltop[i]);
 
     // --- clouds, their shadows and fog, in 2×2 blocks ---
     const float cloudAmt = U[U_cloudAmt], fogAmt = U[U_fogAmt];
+    float cloudHere = 0.0;
     if (cloudAmt > 0.01 || fogAmt > 0.01) {
         const float X = float(x & ~1), Y = float(y & ~1);
         float shade = 0, cloud = 0, fog = 0;
@@ -197,27 +228,60 @@ kernel void shoresKernel(texture2d<float, access::write> target [[texture(0)]],
             fog = clamp(fogAmt * 0.55 + (n - 0.45) * 1.4 * min(1.0, fogAmt * 1.8), 0.0, 0.92);
         }
         const float bz = bay(x, y);
-        if (shade > 0.0 && shade * 0.9 > bz) c = mixP(c, SHADOW, U[U_amt] * 0.85 + 0.1);
+        if (shade > 0.0 && shade * 0.9 > bz) { shadowK = 1.0; sheen *= 0.3; }
+        sheen *= (1.0 - cloud) * (1.0 - fog);
         if (fog > 0.0) {
             const float f = floor(fog * (T[i] != 0 ? 0.75 : 1.0) * 6.0 + bz) / 6.0;
             if (f > 0.0) c = mixP(c, float3(U[U_fogR], U[U_fogG], U[U_fogB]), f);
         }
         if (cloud > 0.0) {
-            if (cloud > bz * 0.9) c = mixP(c, float3(250, 250, 252), 0.85);
-            else if (cloud * 1.6 > bz) c = mixP(c, float3(250, 250, 252), 0.4);
+            // lit from the side the sun is on: a bright edge facing it, a greyer underside behind the thick of
+            // the cloud, and the colour of a low sun or the afterglow over all of it
+            const float TW = U[U_cTW], pad = U[U_cpad];
+            const int tw = int(U[U_ctw]), th = int(U[U_cth]);
+            const float n0 = texAt(cloudT, X - U[U_cWind], Y, TW, tw, th, pad);
+            const float nt = texAt(cloudT, X - U[U_svx] * 0.15 - U[U_cWind], Y - U[U_svy] * 0.15, TW, tw, th, pad);
+            const float side = clamp((n0 - nt) * 8.0, -1.0, 1.0);
+            const float3 warmC = float3(U[U_warmR], U[U_warmG], U[U_warmB]);
+            float3 cc = side > 0.0 ? mix(float3(250, 250, 252), warmC, min(1.0, U[U_warm] * (0.5 + side))) : mix(float3(250, 250, 252), float3(168, 174, 196), -side * 0.55);
+            cc = mix(cc, warmC, U[U_warm] * 0.4);
+            if (cloud > bz * 0.9) c = mixP(c, cc, 0.85);
+            else if (cloud * 1.6 > bz) c = mixP(c, cc, 0.4);
+            cloudHere = cloud;
         }
     }
     c = over(c, Lrain[i]);
     c = over(c, LrainGPU[i]);
 
-    // --- the light of the time of day and the weather ---
-    if (U[U_gradeOn] > 0.5) {
+    // --- the light of the time of day and the weather: sunlight where the sun reaches, the sky's cooler,
+    // dimmer light in shadow (of things on the ground, or of the clouds) ---
+    const float3 albedo = c;
+    const float sk = shadowK * U[U_shadeK];
+    if (U[U_gradeOn] > 0.5 || sk > 0.0) {
         const float gr = U[U_grey], dk = U[U_dark];
         if (gr != 0.0) { const float l = 0.3 * c.r + 0.59 * c.g + 0.11 * c.b; c += (l - c) * gr; }
-        c = c * dk * float3(U[U_m0], U[U_m1], U[U_m2]) + float3(U[U_a0], U[U_a1], U[U_a2]);
-        c = floor(clamp(c, 0.0, 255.0));
+        const float3 lit = c * dk * float3(U[U_m0], U[U_m1], U[U_m2]) + float3(U[U_a0], U[U_a1], U[U_a2]);
+        const float3 sky = c * dk * float3(U[U_sm0], U[U_sm1], U[U_sm2]) + float3(U[U_sa0], U[U_sa1], U[U_sa2]);
+        c = floor(clamp(lit + (sky - lit) * sk, 0.0, 255.0));
     }
-    if (U[U_lightning] > 0.5) c = floor(min(float3(255), c * 1.3 + float3(70, 72, 80)));
+    // a low sun catches the edges of roofs and trees that face it
+    if (U[U_rim] > 0.0 && (overS[i] || canopy[i] || T[i] == 7) && sk < 0.5) {
+        const int ex = x + int(U[U_rimDx]), ey = y + int(U[U_rimDy]);
+        if (ex >= 0 && ey >= 0 && ex < W && ey < H) {
+            const int j = ey * W + ex;
+            if (!overS[j] && !canopy[j] && T[j] != 7) c = mixP(c, float3(U[U_warmR], U[U_warmG], U[U_warmB]), U[U_rim]);
+        }
+    }
+    // lamplight and firelight on what's around them, in its own colours; fires flicker
+    const uint lm = lmap[i];
+    if (lm != 0u && U[U_illum] > 0.0) {
+        const float fire = float(lm >> 24) / 255.0;
+        const float fl = 1.0 - fire * 0.3 * hash2(x >> 2, y >> 2, int(U[U_flick]));
+        c = floor(min(float3(255), c + albedo * unpackc(lm) / 128.0 * U[U_illum] * fl));
+    }
+    if (sheen > 0.0) c = mixP(c, float3(U[U_sheenR], U[U_sheenG], U[U_sheenB]), min(0.5, sheen));
+    // lightning lights up the clouds it's in, and the ground less
+    if (U[U_lightning] > 0.5) c = floor(min(float3(255), c * 1.15 + float3(40, 42, 50) + cloudHere * float3(160, 162, 180)));
 
     // --- lights, glowing wave crests, fireworks ---
     c = over(c, Llights[i]);

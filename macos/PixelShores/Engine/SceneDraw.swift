@@ -40,17 +40,26 @@ struct LiveInputs {
     var hour = 12.0, lights = 0.0, crowd = 1.0, walkers = 1.0, surfers = 1.0, tide = 0.0, wind = 0.0
     var fog = 0.0, clouds = 0.0, rain = 0.0, grey = 0.0, dark = 1.0
     var glint = 0.0, glintC = RGB(255, 255, 255), amt = 0.3, sv = RGB(0, 0, 0)
+    /// the sky on the water: an all-over tint and the reflected path toward the sun (or moon), in glintC
+    var sheenBase = 0.0, sheenPath = 0.0
     var gradeMul = RGB(1, 1, 1), gradeAdd = RGB(0, 0, 0)
+    /// the light in shadow: the sky's, cooler than the sun's; and how strong shadows are in this weather
+    var shadeMul = RGB(0.68, 0.74, 0.86), shadeAdd = RGB(0, 2, 8), shadeK = 1.0
+    /// a low sun: the bright edge it puts on roofs and trees facing it, and the colour it (or the afterglow) puts on the clouds
+    var rim = 0.0, warm = 0.0, warmC = RGB(255, 255, 255)
+    /// a thunderstorm overhead (the day's weather plan at its height)
+    var lightning = false
     var wshade: [UInt8] = []
 }
 
 /// The shader inputs, by name; Shores.metal gets a #define for each, so they're named in one place only.
 enum GU: Int, CaseIterable {
     case W, H, sd, bio, surfZone, waveP, surfAmp, waveOff, waveSet, s09, s21, s26, tf2, sparkT, gcx, gcy, gdx, gdy, gia, gic,
-         swT, wcOn, wcP, amt, foamR, foamG, foamB, causR, causG, causB, cauPh, cauG, cauGW, tide22,
+         swT, wcOn, wcP, foamR, foamG, foamB, causR, causG, causB, cauPh, cauG, cauGW, tide22,
          wc0R, wc0G, wc0B, cloudAmt, fogAmt, cWind, fWind, svx, svy, cTW, ctw, cth, cpad, fTW, ftw, fth, fpad,
-         gradeOn, grey, dark, m0, m1, m2, a0, a1, a2, lightning, crestGlow, fireworks, shadowR, shadowG, shadowB,
-         fogR, fogG, fogB, rainCount, rainA
+         gradeOn, grey, dark, m0, m1, m2, a0, a1, a2, lightning, crestGlow, fireworks,
+         fogR, fogG, fogB, rainCount, rainA, sheenBase, sheenPath, sheenR, sheenG, sheenB,
+         sm0, sm1, sm2, sa0, sa1, sa2, shadeK, illum, flick, rim, rimDx, rimDy, warm, warmR, warmG, warmB
     static var names: [String] { allCases.map { "\($0)" } }
 }
 
@@ -153,7 +162,7 @@ extension Scene {
         u(.W, Wd); u(.H, Hd); u(.sd, sd); u(.bio, B["bio"].truthy ? 1 : 0); u(.surfZone, surfZone); u(.waveP, waveP); u(.surfAmp, surfAmp)
         u(.waveOff, Num.modP(wv, waveP)); u(.waveSet, (wv / waveP).rounded(.down))
         u(.s09, Num.modP(t * 0.9, TAU)); u(.s21, Num.modP(t * 2.1, TAU)); u(.s26, Num.modP(t * 2.6, TAU)); u(.tf2, tf2); u(.sparkT, Num.modP(t * 0.6, 65536))
-        u(.swT, swT); u(.wcOn, wcOn ? 1 : 0); u(.wcP, wcP); u(.amt, AMT)
+        u(.swT, swT); u(.wcOn, wcOn ? 1 : 0); u(.wcP, wcP)
         // the glitter path: sunlight (or moonlight) glitters where the water reflects it, a patch toward the
         // sun, round and overhead at midday, drawn out longer and narrower toward the sun as it sinks
         let svLen = (SVd.x * SVd.x + SVd.y * SVd.y).squareRoot(), low = Colour.clamp((svLen - 3) / 6.5, 0, 1)
@@ -162,6 +171,7 @@ extension Scene {
         let gcy = Colour.clamp(Hd / 2 + gdy * gR * (0.15 + 0.55 * low), Hd * 0.08, Hd * 0.92)
         let gsA = gR * (0.4 + 0.2 * low), gsC = gR * (0.32 - 0.2 * low)
         let gia = 1 / (2 * gsA * gsA), gic = 1 / (2 * gsC * gsC)
+        u(.sheenBase, live.sheenBase); u(.sheenPath, live.sheenPath); u(.sheenR, live.glintC.x); u(.sheenG, live.glintC.y); u(.sheenB, live.glintC.z)
         u(.gcx, gcx); u(.gcy, gcy); u(.gdx, gdx); u(.gdy, gdy); u(.gia, gia); u(.gic, gic)
         func glitter(_ x: Double, _ y: Double) -> Double {
             let px = x - gcx, py = y - gcy, a = px * gdx + py * gdy, c = py * gdx - px * gdy
@@ -170,7 +180,7 @@ extension Scene {
         u(.foamR, foam.x); u(.foamG, foam.y); u(.foamB, foam.z); u(.causR, colCaustic.x); u(.causG, colCaustic.y); u(.causB, colCaustic.z)
         u(.cauPh, ck / CFRAMES * CPER * 0.8); u(.cauG, cg); u(.cauGW, Double(cgw))
         u(.tide22, live.tide * 2.2); u(.wc0R, WC[0].x); u(.wc0G, WC[0].y); u(.wc0B, WC[0].z)
-        u(.shadowR, SHADOW.x); u(.shadowG, SHADOW.y); u(.shadowB, SHADOW.z); u(.fogR, Colour.FOGC.x); u(.fogG, Colour.FOGC.y); u(.fogB, Colour.FOGC.z)
+        u(.fogR, Colour.FOGC.x); u(.fogG, Colour.FOGC.y); u(.fogB, Colour.FOGC.z)
 
         // --- underwater life ---
         for cr in critters {
@@ -956,10 +966,20 @@ extension Scene {
         // --- the light of the time of day and the weather ---
         let M = live.gradeMul, Ad = live.gradeAdd, gr = max(live.grey, hw.grey), dk = min(live.dark, hw.dark)
         u(.gradeOn, (gr != 0 || dk != 1 || M.x != 1 || M.y != 1 || M.z != 1 || Ad.x != 0 || Ad.y != 0 || Ad.z != 0) ? 1 : 0)
+        u(.sm0, live.shadeMul.x); u(.sm1, live.shadeMul.y); u(.sm2, live.shadeMul.z); u(.sa0, live.shadeAdd.x); u(.sa1, live.shadeAdd.y); u(.sa2, live.shadeAdd.z)
+        u(.shadeK, live.shadeK * (1 - min(1, hw.grey * 2.2)))
+        let svl = Num.hypot(SVd.x, SVd.y)
+        u(.rim, live.rim * (1 - min(1, gr * 2.5))); u(.rimDx, svl > 0.01 ? Num.round(-SVd.x / svl) : 0); u(.rimDy, svl > 0.01 ? Num.round(-SVd.y / svl) : 0)
+        u(.warm, live.warm); u(.warmR, live.warmC.x); u(.warmG, live.warmC.y); u(.warmB, live.warmC.z)
         u(.grey, gr); u(.dark, dk); u(.m0, M.x); u(.m1, M.y); u(.m2, M.z); u(.a0, Ad.x); u(.a1, Ad.y); u(.a2, Ad.z)
-        u(.lightning, WX["lightning"].truthy && Num.mod(t, 7.3) < 0.14 ? 1 : 0)
+        // a flash at an odd moment every seven seconds or so, sometimes a double one
+        let lcyc = (t / 7.3).rounded(.down), lph = Num.mod(t, 7.3) - Noise.hash2(lcyc, 1, sd) * 6
+        let flash = (lph >= 0 && lph < 0.14) || (Noise.hash2(lcyc, 2, sd) < 0.4 && lph >= 0.3 && lph < 0.38)
+        u(.lightning, (WX["lightning"].truthy || live.lightning) && flash ? 1 : 0)
 
-        // --- emissive light ---
+        // --- emissive light; lamps and fires light what's around them once it's dark enough to see it ---
+        let dayLum = (M.x + M.y + M.z) / 3 * dk
+        u(.illum, live.lights * Colour.clamp(1.25 - 1.3 * dayLum, 0, 1)); u(.flick, (t * 7).rounded(.down))
         LAY = gp.lights
         u(.crestGlow, lightsOn && night && B["bio"].truthy ? 1 : 0)
         // Sun glints: each one holds its spot for a while and swells in and out at part strength, out of step
@@ -970,7 +990,7 @@ extension Scene {
             let age = t / life + Noise.hash2(K, 8, sd), cyc = age.rounded(.down)
             let n = Int((Noise.hash2(K, cyc, sd) * Double(waterIdx.count)).rounded(.down))
             let i = Int(waterIdx[n])
-            if waterDn[n] < 14 || WSH[i] != 0 { continue }
+            if waterDn[n] < 14 || WSH[i] > 60 { continue }
             let w = glitter(Double(i % W), Double(i / W))
             if Noise.hash2(K, cyc, sd + 3) > max(0.04, w) { continue }
             LAY.put(i, live.glintC, 0.6 * (0.4 + 0.6 * w) * sin((age - cyc) * .pi))
@@ -995,18 +1015,35 @@ extension Scene {
             plot(x, y - 2, f < 0.3 ? RGB(255, 240, 170) : RGB(255, 170, 70), f < 0.7 ? 1 : 0.5)
             if big > 1 { plot(x - 1, y - 1, RGB(255, 150, 60)); plot(x + 1, y - 1, RGB(255, 180, 70)) }
         }
+        // a light's reflection on the water below it: short dashes that the ripples break up and sway
+        let dusk = night ? 1.0 : 0.5, rf = (t * 3).rounded(.down)
+        func reflect(_ x: Double, _ y: Double, _ c: RGB, _ len: Double, _ a: Double) {
+            var k = 2.0
+            while k < len * FQ {
+                let h = Noise.hash2(x * 7 + k, y, rf)
+                if h < 0.75 {
+                    let sx = x + Num.round(sin(t * 1.7 + k * 0.8 + x) * (0.4 + k / (len * FQ)))
+                    let aa = a * dusk * (1 - k / (len * FQ)) * (0.6 + 0.4 * h)
+                    plotW(sx, y + k, c, aa); if h < 0.3 { plotW(sx + 1, y + k, c, aa * 0.6) }
+                }
+                k += 1
+            }
+        }
         if lightsOn {
             for p in torches { flame(p.x, p.y) }
             for p in rockTorches { plot(p.x, p.y, RGB(90, 60, 34)); flame(p.x, p.y) }
             for p in firepits { flame(p.x, p.y, 2) }
+            for p in torches + rockTorches { reflect(p.x, p.y, RGB(255, 170, 80), 7, 0.5) }
+            for p in streetLamps { plot(p.x, p.y, RGB(255, 236, 180)); glow(p.x, p.y, RGB(255, 214, 150), 2, night ? 0.7 : 0.35) }
             for l in villaLights {
                 if l.window && !l.on { continue }
                 if l.string { plot(l.x, l.y, [RGB(255, 200, 90), RGB(255, 120, 120), RGB(140, 220, 255)][(Int(l.x) >> 1) % 3]); continue }
                 glow(l.x, l.y, RGB(255, 200, 120), 3, night ? 0.9 : 0.5); plot(l.x, l.y, RGB(255, 226, 150))
+                reflect(l.x, l.y, RGB(255, 210, 130), 10, 0.55)
             }
             if night {
                 for (x, y, ty) in navLights {
-                    plot(x, y, RGB(255, 250, 230))
+                    plot(x, y, RGB(255, 250, 230)); reflect(x, y, RGB(255, 236, 190), 8, 0.45)
                     if ty == "yacht" || ty == "trawler" || ty == "ship" { glow(Num.round(x), Num.round(y), RGB(255, 230, 170), 4, 0.6) }
                 }
             }
@@ -1022,7 +1059,7 @@ extension Scene {
                     }
                     r += 1
                 }
-                plot(lh.x, lh.y, RGB(255, 250, 210)); glow(lh.x, lh.y, RGB(255, 240, 190), 4, 1)
+                plot(lh.x, lh.y, RGB(255, 250, 210)); glow(lh.x, lh.y, RGB(255, 240, 190), 4, 1); reflect(lh.x, lh.y, RGB(255, 240, 190), 14, 0.5)
             }
             if let dv = diver {
                 let cyc = Num.mod(t, 12)

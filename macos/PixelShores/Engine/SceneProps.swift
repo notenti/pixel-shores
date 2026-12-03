@@ -176,7 +176,7 @@ extension Scene {
             let ca = cos(a), sa = sin(a)
             if !inB(Num.round(x), Num.round(y)) || T[Int(Num.round(y)) * W + Int(Num.round(x))] != 1 { continue }
             var u = -len / 2
-            while u <= len / 2 { var v = -w / 2; while v <= w / 2 { shadeAt(x + ca * u - sa * v + SV.x * 0.3, y + sa * u + ca * v + SV.y * 0.3, amt * 0.8); v += 0.5 }; u += 0.5 }
+            while u <= len / 2 { var v = -w / 2; while v <= w / 2 { cast(x + ca * u - sa * v, y + sa * u + ca * v, 0.3, 0.3, 0.8); v += 0.5 }; u += 0.5 }
             u = -len / 2
             while u <= len / 2 {
                 var v = -w / 2
@@ -250,7 +250,7 @@ extension Scene {
             }
             let fl = pick([RGB(226, 62, 74), RGB(245, 180, 60), RGB(242, 120, 170)])
             let ri = Int(r)
-            for yy in -ri...ri { for xx in -ri...ri where xx * xx + yy * yy <= ri * ri { shadeAt(x + Double(xx) + SV.x * 0.5, y + Double(yy) + SV.y * 0.5, amt * 0.8) } }
+            for yy in -ri...ri { for xx in -ri...ri where xx * xx + yy * yy <= ri * ri { cast(x + Double(xx), y + Double(yy), 0.5, 0.5, 0.8) } }
             for yy in -ri...ri { for xx in -ri...ri where xx * xx + yy * yy <= ri * ri {
                 let h = Noise.hash2(x + Double(xx), y + Double(yy), sd + 40)
                 bset(x + Double(xx), y + Double(yy), h < 0.12 ? fl : h < 0.55 ? vegC[0] : vegC[1])

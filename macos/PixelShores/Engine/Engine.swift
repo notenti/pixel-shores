@@ -75,7 +75,8 @@ final class Engine: @unchecked Sendable {
         if cur == nil { install(n); pending = nil } else { pending = n }
     }
 
-    /// Change settings: { W, H, coast, seed, weather, whales, fireworks, speed, hour, sunrise, sunset }.
+    /// Change settings: { W, H, coast, seed, weather, whales, fireworks, speed, hour, sunrise, sunset, date }.
+    /// `date` (seconds since 1970) sets the clock to that moment, for checks and pictures.
     func set(_ s: [String: Any]) {
         var newScene = false
         func str(_ k: String) -> String? { s[k].map { "\($0)" } }
@@ -85,6 +86,7 @@ final class Engine: @unchecked Sendable {
         if let v = s["W"] as? Int, v != W { W = v; newScene = true }
         if let v = s["H"] as? Int, v != H { H = v; newScene = true }
         if let v = s["whales"] as? Bool, v != whales { whales = v; newScene = true }
+        if let v = (s["date"] as? NSNumber)?.doubleValue { clockBase = v; clockReal = Date().timeIntervalSince1970 }
         if s.keys.contains("hour") { hour = (s["hour"] as? NSNumber)?.doubleValue }
         if s.keys.contains("sunrise") { sunrise = (s["sunrise"] as? NSNumber)?.doubleValue }
         if s.keys.contains("sunset") { sunset = (s["sunset"] as? NSNumber)?.doubleValue }
@@ -131,7 +133,7 @@ final class Engine: @unchecked Sendable {
     private var gp: GPUFrame?
     private var fireworksUsed = false, rainLastFrame = false
     private static let rainCapacity = 65_536
-    /// The place's fixed data, bound at buffers 1...14 and 22...25 (see Shores.metal), and what it was made from.
+    /// The place's fixed data, bound at buffers 1...14, 22...25 and 28 (see Shores.metal), and what it was made from.
     private var statics: [Int: MTLBuffer] = [:]
     private var keys: [Int: String] = [:]
     private var lastCommand: MTLCommandBuffer?
@@ -196,6 +198,7 @@ final class Engine: @unchecked Sendable {
             upload(g.over, to: 11, device: d); upload(g.canopy, to: 12, device: d)
             upload(info.scene.cloudTex?.a ?? [], to: 13, device: d); upload(info.scene.fogTex?.a ?? [], to: 14, device: d)
             upload(g.palmStart, to: 22, device: d); upload(g.palmList, to: 23, device: d); upload(g.palmInfo, to: 24, device: d); upload(g.palmAtlas, to: 25, device: d)
+            upload(g.lmap, to: 28, device: d)
             keys = [3: sceneKey]
         }
         if keys[4] != info.baseKey { upload(info.base, to: 1, device: sh.device); keys[4] = info.baseKey }
@@ -217,7 +220,7 @@ final class Engine: @unchecked Sendable {
         enc.setComputePipelineState(sh.pipeline)
         enc.setTexture(texture, index: 0)
         enc.setBuffer(u, offset: 0, index: 0)
-        for slot in Array(1...14) + Array(22...25) { enc.setBuffer(statics[slot], offset: 0, index: slot) }
+        for slot in Array(1...14) + Array(22...25) + [28] { enc.setBuffer(statics[slot], offset: 0, index: slot) }
         for (k, b) in layerBufs.enumerated() { enc.setBuffer(b, offset: 0, index: 15 + k) }
         enc.setBuffer(f, offset: 0, index: 21)
         enc.setBuffer(palmPoses, offset: 0, index: 26)
