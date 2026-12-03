@@ -2,6 +2,8 @@
 
 **Living pixel-art coastlines for your Mac desktop.**
 
+**[windward.day](https://windward.day)**
+
 [![macOS app](https://github.com/notenti/windward/actions/workflows/macos-app.yml/badge.svg)](https://github.com/notenti/windward/actions/workflows/macos-app.yml)
 
 ![Thirteen Hawaiian beaches drawn from their real OpenStreetMap layouts](docs/hawaii.png)
@@ -165,3 +167,4 @@ tools/physics/run.sh --coasts waikiki --hours 7-12 --step 0.5           # a real
 | `tools/snapshot/` | renders a frame of a coast to a PNG |
 | `tools/physics/` | checks that nothing passes through anything else |
 | `docs/` | the images and videos in this README |
+| `site/`, `tools/site/` | [windward.day](https://windward.day): the website, a pixel map of the islands that opens onto each beach's day. `tools/site/build.sh` renders the days, `tools/site/islands.py` the coastlines |
