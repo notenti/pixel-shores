@@ -329,13 +329,13 @@ final class WallpaperWindow: NSWindow {
             metal.isHidden = false
             CATransaction.commit()
         }
+        place = f.place; conditions = f.conditions
         if !isOpaque {
             // the first frame: from now on the shore covers the screen, any cropped edge in the night colour
             isOpaque = true
             backgroundColor = NSColor(srgbRed: 0x0b / 255.0, green: 0x12 / 255.0, blue: 0x14 / 255.0, alpha: 1)
-            onFirstFrame?()
+            onFirstFrame?() // after `place`, which the welcome and the menu show
         }
-        place = f.place; conditions = f.conditions
         if f.reelLooped { onReelLooped?() }
         if let text = f.hud {
             if hudLabel.stringValue != text { hudLabel.stringValue = text }
@@ -392,7 +392,7 @@ enum ScreenLock {
 // MARK: - App
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var windows: [WallpaperWindow] = []
     private var statusItem: NSStatusItem!
     private var userPaused = false
@@ -769,39 +769,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopo
 
     // MARK: welcome
 
-    private var welcome: NSPopover?
-    private var welcomeShownAt: Date?
+    private var welcome: WelcomePanel?
 
     /// The first time a shore is on the desktop, until the welcome has been seen.
     private func firstFrameShown() {
+        renderForDebugIfAsked()
         guard !Settings.welcomed, welcome == nil else { return }
         // a moment to take in the desktop before pointing at the menu bar
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.showWelcome() }
     }
 
-    /// Point at the menu bar icon, since a menu bar app otherwise gives no sign of where it lives.
-    private func showWelcome() {
-        guard welcome == nil, let button = statusItem.button else { return }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.animates = true
-        popover.delegate = self
+    /// `defaults write app.pixelshores.wallpaper debugRender /some/folder` draws the menu, the Coast menu and the
+    /// welcome into PNGs there, light and dark, once the shore is up, without opening anything on screen
+    /// (see DebugRender). The key is removed once done.
+    private func renderForDebugIfAsked() {
+        guard let dir = UserDefaults.standard.string(forKey: "debugRender") else { return }
+        UserDefaults.standard.removeObject(forKey: "debugRender")
+        let menu = NSMenu()
+        menuNeedsUpdate(menu)
         let place = windows.first { !$0.place.isEmpty }?.place
-        popover.contentViewController = WelcomeViewController(place: place, close: { [weak self] in
-            Settings.welcomed = true
-            self?.welcome?.performClose(nil)
-        })
-        welcome = popover
-        welcomeShownAt = Date()
-        NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        DebugRender.all(menu: menu, coast: menu.items.first { $0.title == "Coast" }?.submenu,
+                        welcome: { WelcomeViewController(place: place, close: {}).view }, into: dir)
     }
 
-    /// Clicked away: it counts as seen if it was up long enough to read; otherwise it comes back next launch.
-    func popoverDidClose(_ notification: Notification) {
-        if let at = welcomeShownAt, Date().timeIntervalSince(at) > 4 { Settings.welcomed = true }
-        welcome = nil
-        welcomeShownAt = nil
+    /// Point at the menu bar icon, since a menu bar app otherwise gives no sign of where it lives.
+    /// It's a panel rather than a popover: macOS won't let a menu bar app bring itself forward while you're
+    /// in another app, and a popover from an app in the background is never drawn (see WelcomePanel).
+    private func showWelcome() {
+        guard welcome == nil, let button = statusItem.button, button.window != nil else { return }
+        let place = windows.first { !$0.place.isEmpty }?.place
+        let panel = WelcomePanel(content: WelcomeViewController(place: place, close: { [weak self] in
+            Settings.welcomed = true
+            self?.welcome?.close()
+        }), below: button)
+        // clicked away: it counts as seen if it was up long enough to read; otherwise it comes back next launch
+        let shownAt = Date()
+        panel.onClose = { [weak self] in
+            if Date().timeIntervalSince(shownAt) > 4 { Settings.welcomed = true }
+            self?.welcome = nil
+        }
+        welcome = panel
+        panel.present()
     }
 }
 
