@@ -22,6 +22,10 @@ final class Engine: @unchecked Sendable {
     struct Frame {
         let width: Int, height: Int
         let hud: String?
+        /// What's showing, for the menu: "Riviera Cove · Ligurian coast" and "Clear · Golden hour · Sunset 5:02 PM".
+        var place = "", conditions = ""
+        /// The highlights came round to the morning again: one whole day's highlights have played.
+        var reelLooped = false
     }
 
     // MARK: - settings and the clock
@@ -117,13 +121,31 @@ final class Engine: @unchecked Sendable {
     var busy: Bool { pending != nil }
     func resume() { lastNow = -1 }
 
+    /// Times in the user's own format (12- or 24-hour, as set in System Settings). Only used on `queue`.
+    private static let timeFormat: DateFormatter = {
+        let f = DateFormatter(); f.dateStyle = .none; f.timeStyle = .short; return f
+    }()
+    private static func clockText(_ h: Double) -> String {
+        let minutes = Int((Num.mod(h, 24) * 60).rounded(.down))
+        return timeFormat.string(from: Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(minutes * 60)))
+    }
+    /// The time of day the light is nearest, by name ("Golden hour").
+    private static func lightName(_ i: LiveInfo) -> String {
+        let k = i.f < 0.5 ? i.from : i.to
+        return EngineData.tods[k]["name"].str ?? k.capitalized
+    }
+
     private func hudText(_ i: LiveInfo) -> String {
-        func pad(_ n: Double) -> String { String(format: "%02d", Int(n.rounded(.down))) }
-        func fmt(_ h: Double) -> String { "\(pad(h)):\(pad(Num.mod(h, 1) * 60))" }
-        let tide = i.tide > 0.33 ? "high" : i.tide < -0.33 ? "low" : "mid"
-        return "\(i.biomeName) · \(i.place)\n\(fmt(i.hour))  \(i.from)\(i.from != i.to ? " → " + i.to : "")  ·  \(i.weather)\(i.fireworks ? "  ·  fireworks" : "")\n" +
-            "sun \(fmt(i.sunrise))–\(fmt(i.sunset))  ·  beach \(Int(Num.round(i.crowd * 100)))%  ·  tide \(tide)\(speed > 1 ? "  ·  ×\(Int(speed))" : "")" +
-            (reel ? "\nhighlights: " + ((i.scene.happenings?.showing).flatMap { $0.isEmpty ? nil : $0 } ?? "…") : "")
+        let tide = i.tide > 0.33 ? "High tide" : i.tide < -0.33 ? "Low tide" : "Mid tide"
+        let crowd = i.crowd < 0.08 ? "Empty beach" : i.crowd < 0.35 ? "Quiet beach" : i.crowd < 0.7 ? "Busy beach" : "Packed beach"
+        var lines = [
+            "\(i.biomeName) · \(i.place)",
+            "\(Engine.clockText(i.hour))  ·  \(Engine.lightName(i))  ·  \(i.weather)\(i.fireworks ? "  ·  Fireworks" : "")",
+            "Sunrise \(Engine.clockText(i.sunrise))  ·  Sunset \(Engine.clockText(i.sunset))  ·  \(crowd)  ·  \(tide)",
+        ]
+        if speed > 1 { lines.append("Playing a day in 2 minutes") }
+        if reel { lines.append("Highlight: " + ((i.scene.happenings?.showing).flatMap { $0.isEmpty ? nil : $0 } ?? "waiting for the next one…")) }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - GPU buffers
@@ -177,12 +199,13 @@ final class Engine: @unchecked Sendable {
         let t0 = CACurrentMediaTime()
         let dt = lastNow < 0 ? 0 : min(0.25, (nowMs - lastNow) / 1000)
         lastNow = nowMs; tAnim += dt
+        var reelLooped = false
         if reel {
             let busy = c.live.primary?.happenings?.busy ?? false
             let h = Calendar.current.dateComponents([.hour, .minute], from: clock())
             let hr = Double(h.hour ?? 12) + Double(h.minute ?? 0) / 60
             reelClock += dt * (busy ? 1 : hr >= 6.5 && hr < 20 ? Engine.REEL_DAY : Engine.REEL_NIGHT)
-            if hr >= 21.5 { reelClock = reelStart() }
+            if hr >= 21.5 { reelClock = reelStart(); reelLooped = true }
         }
         let date = clock()
         if seedSetting == "daily" && Daylight.dayKey(date) != dayShown { dayShown = Daylight.dayKey(date); rebuild() }
@@ -239,7 +262,10 @@ final class Engine: @unchecked Sendable {
         if let d = drawable { cb.present(d) }
         cb.commit()
         lastCommand = cb
-        return Frame(width: w, height: h, hud: wantHud || speed > 1 || reel ? hudText(info) : nil)
+        return Frame(width: w, height: h, hud: wantHud || speed > 1 || reel ? hudText(info) : nil,
+                     place: "\(info.biomeName) · \(info.place)",
+                     conditions: "\(info.weather)  ·  \(Engine.lightName(info))  ·  Sunset \(Engine.clockText(info.sunset))",
+                     reelLooped: reelLooped)
     }
 
     /// For checks: draw the frame into a texture and wait for it.

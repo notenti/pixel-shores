@@ -128,7 +128,7 @@ final class LiveScene {
 
     init(_ opts: Options, deliverOn: DispatchQueue) {
         self.opts = opts
-        biome = opts.biome != "auto" && !opts.biome.isEmpty ? opts.biome : EngineData.biomeFor(opts.seed)
+        biome = EngineData.resolve(opts.biome, opts.seed)
         sunrise = opts.sunrise ?? 6.5; sunset = opts.sunset ?? 19.25
         deliver = deliverOn
     }
