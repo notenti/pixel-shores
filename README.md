@@ -167,4 +167,4 @@ tools/physics/run.sh --coasts waikiki --hours 7-12 --step 0.5           # a real
 | `tools/snapshot/` | renders a frame of a coast to a PNG |
 | `tools/physics/` | checks that nothing passes through anything else |
 | `docs/` | the images and videos in this README |
-| `site/`, `tools/site/` | [windward.day](https://windward.day): the website, a pixel map of the islands that opens onto each beach's day. `tools/site/build.sh` renders the days, `tools/site/islands.py` the coastlines |
+| `site/`, `tools/site/` | [windward.day](https://windward.day): the website, a pixel map of the islands that opens onto each beach's day. `tools/site/build.sh` renders the days, `tools/site/islands.py` the coastlines, and `npm run deploy` (`cloudflare.config.ts`) puts it on Cloudflare |

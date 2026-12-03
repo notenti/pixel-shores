@@ -1,0 +1,12 @@
+{
+  "name": "windward",
+  "private": true,
+  "type": "module",
+  "description": "windward.day, the website (site/), deployed to Cloudflare with the cf CLI",
+  "scripts": {
+    "deploy": "cf deploy ./site"
+  },
+  "devDependencies": {
+    "cf": "1.0.0-rc.7"
+  }
+}
