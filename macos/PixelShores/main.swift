@@ -116,6 +116,10 @@ final class Display: @unchecked Sendable {
         self.deliver = deliver
     }
 
+    /// What the window last heard about, so it hears only about changes: the text in the corner changes
+    /// once a minute, and nothing else the window shows changes between places.
+    private var told: (w: Int, h: Int, hud: String?, place: String, conditions: String)?
+
     func draw(nowMs: Double) {
         guard let e = engine else { return }
         let f = e.frame(nowMs: nowMs, wantHud: wantHud, into: { [metal] w, h in
@@ -130,8 +134,14 @@ final class Display: @unchecked Sendable {
                 Display.lastDrawable = "\(d.texture.width)x\(d.texture.height)"
                 return (d.texture, d)
             })
-        if let f { deliver(f) }
+        guard let f else { return }
+        if let t = told, t.w == f.width, t.h == f.height, t.hud == f.hud, t.place == f.place, t.conditions == f.conditions,
+           !f.reelLooped { return }
+        told = (f.width, f.height, f.hud, f.place, f.conditions)
+        deliver(f)
     }
+    /// Tell the window again on the next frame (its size or screen may have changed under the same frame).
+    func retell() { told = nil }
 }
 
 /// One timer for every display, so a frame is one wakeup however many displays there are. It stops
@@ -175,7 +185,8 @@ final class Renderer: @unchecked Sendable {
             if statStart == 0 { statStart = now }
             if now - statStart > 10_000 {
                 let gpuMB = Double(Shader.current?.device.currentAllocatedSize ?? 0) / 1_048_576
-                let line = String(format: "%.1f frames/s, %.2f ms per frame, Metal allocated %.0f MB, drawable %@", Double(statFrames) * 1000 / (now - statStart), statMs / Double(statFrames), gpuMB, Display.lastDrawable)
+                let gpuMs = displays.first?.engine?.lastGPUMs ?? 0
+                let line = String(format: "%.1f frames/s, %.2f ms per frame (GPU %.2f ms), Metal allocated %.0f MB, drawable %@", Double(statFrames) * 1000 / (now - statStart), statMs / Double(statFrames), gpuMs, gpuMB, Display.lastDrawable)
                 UserDefaults.standard.set(line, forKey: "debugTimingLast") // the system log hides NSLog text
                 statFrames = 0; statMs = 0; statStart = now
             }
@@ -289,6 +300,7 @@ final class WallpaperWindow: NSWindow {
                 d.engine = Engine(resources: dir)
             }
             d.wantHud = hud
+            d.retell() // the display may have moved, or the Dock with it
             d.engine?.set(s)
         }
     }
@@ -299,6 +311,8 @@ final class WallpaperWindow: NSWindow {
         configure(hud: hud, preview: preview)
     }
 
+    /// Only called when something here changes (see Display.draw): the picture itself reaches the screen
+    /// through the Metal layer without the main thread.
     private func show(_ f: Engine.Frame) {
         guard let view = contentView else { return }
         let bounds = view.bounds, dpr = backingScaleFactor
@@ -306,13 +320,15 @@ final class WallpaperWindow: NSWindow {
         // whole-number scale, centred; any overflow is cropped by the window edge
         let k = max(1, (px.width / CGFloat(f.width)).rounded())
         let size = CGSize(width: CGFloat(f.width) * k / dpr, height: CGFloat(f.height) * k / dpr)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         let rect = CGRect(x: ((bounds.width - size.width) / 2).rounded(.down), y: ((bounds.height - size.height) / 2).rounded(.down),
                           width: size.width, height: size.height)
-        if metal.frame != rect { metal.frame = rect }
-        metal.isHidden = false
-        CATransaction.commit()
+        if metal.frame != rect || metal.isHidden {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            metal.frame = rect
+            metal.isHidden = false
+            CATransaction.commit()
+        }
         if !isOpaque {
             // the first frame: from now on the shore covers the screen, any cropped edge in the night colour
             isOpaque = true
@@ -323,12 +339,14 @@ final class WallpaperWindow: NSWindow {
         if f.reelLooped { onReelLooped?() }
         if let text = f.hud {
             if hudLabel.stringValue != text { hudLabel.stringValue = text }
-            hudLabel.sizeToFit()
-            // keep clear of the Dock and the menu bar: the corner of the screen's visible area, not of the screen
+            // keep clear of the Dock and the menu bar: the corner of the screen's visible area, not of the screen.
+            // Set the frame only when it moves: any change to it lays out and redraws the text.
             let visible = screen?.visibleFrame ?? frame
-            hudLabel.frame = NSRect(x: visible.minX - frame.minX + 16, y: visible.minY - frame.minY + 16,
-                                    width: hudLabel.frame.width + 16, height: hudLabel.frame.height + 12)
-            hudLabel.isHidden = false
+            let fit = hudLabel.cell?.cellSize ?? hudLabel.fittingSize
+            let want = NSRect(x: visible.minX - frame.minX + 16, y: visible.minY - frame.minY + 16,
+                              width: ceil(fit.width) + 16, height: ceil(fit.height) + 12)
+            if hudLabel.frame != want { hudLabel.frame = want }
+            if hudLabel.isHidden { hudLabel.isHidden = false }
         } else if !hudLabel.isHidden {
             hudLabel.isHidden = true
         }
