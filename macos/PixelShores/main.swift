@@ -219,6 +219,8 @@ final class WallpaperWindow: NSWindow {
     private(set) var place = "", conditions = ""
     /// Called when one whole day's highlights have played.
     var onReelLooped: (() -> Void)?
+    /// Called once, when the shore first covers this display.
+    var onFirstFrame: (() -> Void)?
 
     init(screen: NSScreen) {
         screenID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
@@ -228,9 +230,11 @@ final class WallpaperWindow: NSWindow {
         level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
         ignoresMouseEvents = true
-        isOpaque = true
+        // see-through until the first frame, so the desktop keeps its own wallpaper while the shore is
+        // built rather than going dark (see show)
+        isOpaque = false
         hasShadow = false
-        backgroundColor = NSColor(srgbRed: 0x0b / 255.0, green: 0x12 / 255.0, blue: 0x14 / 255.0, alpha: 1)
+        backgroundColor = .clear
         isReleasedWhenClosed = false
         animationBehavior = .none
 
@@ -309,6 +313,12 @@ final class WallpaperWindow: NSWindow {
         if metal.frame != rect { metal.frame = rect }
         metal.isHidden = false
         CATransaction.commit()
+        if !isOpaque {
+            // the first frame: from now on the shore covers the screen, any cropped edge in the night colour
+            isOpaque = true
+            backgroundColor = NSColor(srgbRed: 0x0b / 255.0, green: 0x12 / 255.0, blue: 0x14 / 255.0, alpha: 1)
+            onFirstFrame?()
+        }
         place = f.place; conditions = f.conditions
         if f.reelLooped { onReelLooped?() }
         if let text = f.hud {
@@ -348,7 +358,7 @@ enum PowerSource {
 // MARK: - App
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSPopoverDelegate {
     private var windows: [WallpaperWindow] = []
     private var statusItem: NSStatusItem!
     private var userPaused = false
@@ -381,11 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nc.addObserver(self, selector: #selector(powerChanged), name: PowerSource.changed, object: nil)
         PowerSource.startWatching()
 
-        if !Settings.welcomed {
-            Settings.welcomed = true
-            // give the menu bar a moment to place the icon before pointing at it
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.showWelcome() }
-        }
+        // the welcome waits for the shore to be on the desktop (see rebuildWindows)
     }
 
     // MARK: power policy
@@ -423,6 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let w = WallpaperWindow(screen: screen)
             NotificationCenter.default.addObserver(self, selector: #selector(occlusionChanged(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: w)
             w.onReelLooped = { [weak self] in self?.reelLooped() }
+            w.onFirstFrame = { [weak self] in self?.firstFrameShown() }
             w.configure(hud: Settings.hud, preview: preview)
             w.orderBack(nil)
             return w
@@ -518,35 +525,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let note = runState().note { menu.addItem(label(note)) }
         menu.addItem(.separator())
 
+        // the place: which coast, and whether it changes each morning or stays
+        menu.addItem(header("Place"))
         let coast = NSMenu()
-        coast.addItem(item("Any invented coast", #selector(pickCoast(_:)), "auto", Settings.coast == "auto"))
-        coast.addItem(item("Any Hawaiian beach", #selector(pickCoast(_:)), "hawaii", Settings.coast == "hawaii"))
+        coast.addItem(coastItem("Any invented coast", "A different one of the sixteen", symbol: "shuffle", id: "auto"))
+        coast.addItem(coastItem("Any Hawaiian beach", "A different one of the thirteen", symbol: "sun.horizon", id: "hawaii"))
         coast.addItem(.separator())
-        for c in COASTS { coast.addItem(item("\(c.name) · \(c.place)", #selector(pickCoast(_:)), c.id, Settings.coast == c.id)) }
+        for c in COASTS { coast.addItem(coastItem(c.name, c.place, id: c.id)) }
         coast.addItem(.separator())
         let hawaii = NSMenu()
-        for c in HAWAII { hawaii.addItem(item("\(c.name) · \(c.place)", #selector(pickCoast(_:)), c.id, Settings.coast == c.id)) }
+        for c in HAWAII { hawaii.addItem(coastItem(c.name, c.place, id: c.id)) }
         let hawaiiItem = coast.addItem(withTitle: "Hawaiian beaches", action: nil, keyEquivalent: "")
+        hawaiiItem.image = Previews.symbol("map")
         hawaiiItem.submenu = hawaii
         if HAWAII.contains(where: { $0.id == Settings.coast }) { hawaiiItem.state = .mixed }
-        menu.addItem(submenu("Coast", coast))
-        menu.addItem(item("Shuffle to a new place", #selector(shuffle(_:)), nil, false))
+        let coastTop = submenu("Coast", coast)
+        coastTop.image = NSImage(systemSymbolName: "water.waves", accessibilityDescription: nil)
+        menu.addItem(coastTop)
+        let daily = item("New place every day", #selector(setDaily(_:)), true, Settings.seed == "daily")
+        let keep = item("Keep this place", #selector(setDaily(_:)), false, Settings.seed != "daily")
+        menu.addItem(daily)
+        menu.addItem(keep)
+        let shuffle = item("Shuffle to a new place", #selector(shuffle(_:)), nil, false)
+        shuffle.image = NSImage(systemSymbolName: "shuffle", accessibilityDescription: nil)
+        menu.addItem(shuffle)
         let back = item("Go back to the previous place", #selector(goBack(_:)), nil, false)
+        back.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
         back.isEnabled = Settings.previous != nil
         menu.addItem(back)
-        menu.addItem(item("New place every day", #selector(toggleDaily(_:)), nil, Settings.seed == "daily"))
 
         let weather = NSMenu()
         for w in WEATHERS { weather.addItem(item(w.name, #selector(pickWeather(_:)), w.id, Settings.weather == w.id)) }
-        menu.addItem(submenu("Weather", weather))
+        let weatherTop = submenu("Weather", weather)
+        weatherTop.image = NSImage(systemSymbolName: "cloud.sun", accessibilityDescription: nil)
+        menu.addItem(weatherTop)
 
         menu.addItem(.separator())
-        menu.addItem(item(preview == .day ? "Stop playing the day" : "Play a day in 2 minutes", #selector(playDay(_:)), nil, false))
-        menu.addItem(item(preview == .highlights ? "Stop the highlights" : "Play a day's highlights", #selector(playHighlights(_:)), nil, false))
-        menu.addItem(item("Show time and weather", #selector(toggleHUD(_:)), nil, Settings.hud))
-        menu.addItem(item(userPaused ? "Resume" : "Pause", #selector(togglePause(_:)), nil, false))
+        menu.addItem(header("Watch"))
+        // while a day is playing, the one thing to offer is a way to stop it
+        switch preview {
+        case .day: menu.addItem(item("Stop playing the day", #selector(playDay(_:)), nil, false))
+        case .highlights: menu.addItem(item("Stop the highlights", #selector(playHighlights(_:)), nil, false))
+        case .none:
+            let watch = NSMenu()
+            watch.addItem(item("The whole day in 2 minutes", #selector(playDay(_:)), nil, false))
+            watch.addItem(item("Just the day's happenings", #selector(playHighlights(_:)), nil, false))
+            let watchTop = submenu("Play a day", watch)
+            watchTop.image = NSImage(systemSymbolName: "play.circle", accessibilityDescription: nil)
+            menu.addItem(watchTop)
+        }
+        let hud = item("Show time and weather", #selector(toggleHUD(_:)), nil, Settings.hud)
+        hud.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
+        menu.addItem(hud)
+        let pause = item(userPaused ? "Resume" : "Pause", #selector(togglePause(_:)), nil, false)
+        pause.image = NSImage(systemSymbolName: userPaused ? "play" : "pause", accessibilityDescription: nil)
+        menu.addItem(pause)
         menu.addItem(.separator())
         let settings = item("Settings…", #selector(showSettings(_:)), nil, false)
+        settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         settings.keyEquivalent = ","
         menu.addItem(settings)
         menu.addItem(item("About Pixel Shores", #selector(showAbout(_:)), nil, false))
@@ -578,6 +614,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         i.state = on ? .on : .off
         return i
     }
+    /// A small heading over a group of items.
+    private func header(_ title: String) -> NSMenuItem {
+        if #available(macOS 14, *) { return .sectionHeader(title: title) }
+        let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        i.isEnabled = false
+        return i
+    }
+    /// A coast with its picture, its name and, underneath, where it is.
+    private func coastItem(_ name: String, _ place: String, symbol: String? = nil, id: String) -> NSMenuItem {
+        let i = item(name, #selector(pickCoast(_:)), id, Settings.coast == id)
+        let title = NSMutableAttributedString(string: name, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+        title.append(NSAttributedString(string: "\n" + place, attributes: [
+            .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor]))
+        i.attributedTitle = title
+        i.image = symbol.map(Previews.symbol) ?? Previews.coast(id)
+        i.toolTip = "\(name) · \(place)"
+        return i
+    }
     private func submenu(_ title: String, _ sub: NSMenu) -> NSMenuItem {
         let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         i.submenu = sub
@@ -607,9 +661,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let p = Settings.previous else { return }
         moveTo(coast: p.coast, seed: p.seed)
     }
-    /// On: a new place each morning. Off: keep the place that's showing now.
-    @objc private func toggleDaily(_ s: NSMenuItem) {
-        Settings.seed = Settings.seed == "daily" ? Self.todaySeed() : "daily"
+    /// "New place every day" or "Keep this place" (today's, so nothing on the desktop changes).
+    @objc private func setDaily(_ s: NSMenuItem) {
+        let daily = s.representedObject as? Bool ?? true
+        guard daily != (Settings.seed == "daily") else { return }
+        Settings.seed = daily ? "daily" : Self.todaySeed()
         applySettings()
     }
     @objc private func pickWeather(_ s: NSMenuItem) { Settings.weather = s.representedObject as? String ?? "auto"; applySettings() }
@@ -660,14 +716,93 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ])
     }
 
-    /// The first launch: point at the menu bar icon, since a menu bar app otherwise gives no sign of where it lives.
+    // MARK: welcome
+
+    private var welcome: NSPopover?
+    private var welcomeShownAt: Date?
+
+    /// The first time a shore is on the desktop, until the welcome has been seen.
+    private func firstFrameShown() {
+        guard !Settings.welcomed, welcome == nil else { return }
+        // a moment to take in the desktop before pointing at the menu bar
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.showWelcome() }
+    }
+
+    /// Point at the menu bar icon, since a menu bar app otherwise gives no sign of where it lives.
     private func showWelcome() {
-        guard let button = statusItem.button else { return }
+        guard welcome == nil, let button = statusItem.button else { return }
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.contentViewController = WelcomeViewController(close: { [weak popover] in popover?.performClose(nil) })
+        popover.animates = true
+        popover.delegate = self
+        let place = windows.first { !$0.place.isEmpty }?.place
+        popover.contentViewController = WelcomeViewController(place: place, close: { [weak self] in
+            Settings.welcomed = true
+            self?.welcome?.performClose(nil)
+        })
+        welcome = popover
+        welcomeShownAt = Date()
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    }
+
+    /// Clicked away: it counts as seen if it was up long enough to read; otherwise it comes back next launch.
+    func popoverDidClose(_ notification: Notification) {
+        if let at = welcomeShownAt, Date().timeIntervalSince(at) > 4 { Settings.welcomed = true }
+        welcome = nil
+        welcomeShownAt = nil
+    }
+}
+
+/// The pictures beside the coasts in the menu: each coast at noon (Resources/Previews, from tools/previews.sh),
+/// and plain tiles with a symbol, the same size, for the rows that aren't one coast.
+@MainActor
+enum Previews {
+    static let size = NSSize(width: 66, height: 43)
+    private static var cache: [String: NSImage] = [:]
+
+    static func coast(_ id: String) -> NSImage? {
+        if let i = cache[id] { return i }
+        guard let url = Bundle.main.url(forResource: id, withExtension: "png", subdirectory: "Previews"),
+              let art = NSImage(contentsOf: url) else { return nil }
+        let i = tile { rect in
+            NSGraphicsContext.current?.imageInterpolation = .high
+            art.draw(in: rect)
+        }
+        cache[id] = i
+        return i
+    }
+
+    static func symbol(_ name: String) -> NSImage? {
+        let key = "symbol:" + name
+        if let i = cache[key] { return i }
+        guard let sym = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .regular)) else { return nil }
+        let i = tile { rect in
+            NSColor.quaternaryLabelColor.setFill()
+            rect.fill()
+            let s = sym.size
+            let r = NSRect(x: rect.midX - s.width / 2, y: rect.midY - s.height / 2, width: s.width, height: s.height)
+            // tint the template symbol with the menu's text colour
+            NSColor.secondaryLabelColor.set()
+            sym.draw(in: r)
+            r.fill(using: .sourceAtop)
+        }
+        cache[key] = i
+        return i
+    }
+
+    /// Drawn on demand, so the colours follow light and dark menus.
+    private static func tile(_ draw: @escaping (NSRect) -> Void) -> NSImage {
+        NSImage(size: size, flipped: false) { rect in
+            NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).addClip()
+            draw(rect)
+            NSColor.separatorColor.setStroke()
+            let edge = NSBezierPath(roundedRect: rect.insetBy(dx: 0.25, dy: 0.25), xRadius: 5, yRadius: 5)
+            edge.lineWidth = 0.5
+            edge.stroke()
+            return true
+        }
     }
 }
 
