@@ -22,7 +22,7 @@ final class Engine: @unchecked Sendable {
     struct Frame {
         let width: Int, height: Int
         let hud: String?
-        /// What's showing, for the menu: "Riviera Cove · Ligurian coast" and "Clear · Golden hour · Sunset 5:02 PM".
+        /// What's showing, for the menu: "Waimea Bay · North Shore · Oʻahu" and "Clear · Golden hour · Sunset 5:02 PM".
         var place = "", conditions = ""
         /// The highlights came round to the morning again: one whole day's highlights have played.
         var reelLooped = false

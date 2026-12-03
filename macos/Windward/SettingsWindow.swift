@@ -166,7 +166,7 @@ final class WelcomeViewController: NSViewController {
     private let close: () -> Void
     private let login = NSSwitch()
 
-    /// `place` is what's on the desktop now, "Riviera Cove · Ligurian coast".
+    /// `place` is what's on the desktop now, "Waimea Bay · North Shore · Oʻahu".
     init(place: String?, close: @escaping () -> Void) {
         self.place = place
         self.close = close

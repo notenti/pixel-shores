@@ -69,10 +69,6 @@ extension Scene {
                 y += 1
             }
             if let b = best { diver = P2(b.x, b.y + 1) }
-        } else if !shapes.isEmpty && bk == "maui" {
-            var best: P2? = nil
-            outer: for y in 0..<H { for x in 0..<W where T[y * W + x] == 2 { best = P2(Double(x), Double(y)); break outer } }
-            if let b = best { diver = P2(b.x, b.y + 3) }
         }
     }
 

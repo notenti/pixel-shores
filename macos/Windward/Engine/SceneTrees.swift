@@ -258,17 +258,6 @@ extension Scene {
             stableSortByY(&items)
             for it in items { plantTree(it.0, it.1, it.2) }
         }
-        // rock vegetation trees (karst towers & headlands get a few)
-        if bk == "krabi" || bk == "caribbean" || bk == "seychelles" {
-            for sh in shapes where sh.rx > 9 {
-                for _ in 0..<Int(Num.round(sh.rx / 5)) {
-                    let x = sh.cx + (R() - 0.5) * sh.rx, y = sh.cy + (R() - 0.5) * sh.ry
-                    let i = Int(Colour.clamp(Num.round(y), 0, Hd - 1)) * W + Int(Colour.clamp(Num.round(x), 0, Wd - 1))
-                    if T[i] == 2 && rd[i] > 3 { broadTree(Num.round(x), Num.round(y), Num.round(range(3, 6)), treeCols("broad", ["#2f6a3a", "#3f8a48", "#64a858"])) }
-                    else { _ = R(); _ = R() }
-                }
-            }
-        }
         // palm shadows
         for pl in palms {
             // the trunk, then the crown at the top of it
