@@ -1,4 +1,4 @@
-// Pixel Shores: every per-pixel effect of a live frame, in one compute kernel.
+// Windward: every per-pixel effect of a live frame, in one compute kernel.
 //
 // It draws one pixel of the frame, in order: the background, towels, the water surface
 // (caustics, surf, swash, rock foam, whitecaps, extra foam), the foam line on the sand, the
@@ -46,7 +46,7 @@ static inline float texAt(device const float* a, float u, float y, float TW, int
     return a[ty * tw + tx];
 }
 
-kernel void shoresKernel(texture2d<float, access::write> target [[texture(0)]],
+kernel void windwardKernel(texture2d<float, access::write> target [[texture(0)]],
                                uint2 gid [[thread_position_in_grid]],
                                device const float*  U       [[buffer(0)]],
                                device const uint*   base    [[buffer(1)]],

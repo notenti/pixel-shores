@@ -1,7 +1,7 @@
 // For looking at the menus and the welcome without opening them: each is drawn off screen into a PNG, in
 // light and dark. The rows are the menu's own items (their pictures, symbols, checkmarks and titles) laid
 // out like a menu; the menu's frame, background and highlight are AppKit's and only approximated here.
-// Turned on with `defaults write app.pixelshores.wallpaper debugRender /some/folder` (see AppDelegate).
+// Turned on with `defaults write app.windward.wallpaper debugRender /some/folder` (see AppDelegate).
 
 import Cocoa
 
@@ -15,7 +15,7 @@ enum DebugRender {
             if let coast { save(rows(coast), appearance: appearance, to: "\(dir)/coast-\(name).png") }
             save(welcome(), appearance: appearance, to: "\(dir)/welcome-\(name).png")
         }
-        NSLog("Pixel Shores: drew the menus and the welcome into %@", dir)
+        NSLog("Windward: drew the menus and the welcome into %@", dir)
     }
 
     /// A menu's items, one row each: checkmark column, picture or symbol, title, and a chevron for a submenu.

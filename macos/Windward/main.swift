@@ -1,4 +1,4 @@
-// Pixel Shores — a live pixel-art wallpaper for macOS.
+// Windward — a live pixel-art wallpaper for macOS.
 //
 // macOS has no public API for third-party live wallpapers, so like every live-wallpaper app this
 // places a borderless, click-through window at desktop level (behind the desktop icons) on every
@@ -80,8 +80,8 @@ struct Settings {
     static var welcomed: Bool { get { d.bool(forKey: "welcomed") } set { d.set(newValue, forKey: "welcomed") } }
     /// Older versions saved the previews as settings, so they came back after a restart. They aren't any more.
     static func forgetOldPreviews() { d.removeObject(forKey: "fastForward"); d.removeObject(forKey: "reel") }
-    /// hidden, for looking at one time of day: `defaults write app.pixelshores.wallpaper hour -float 17.2` holds
-    /// the light at that hour (relaunch to apply); `defaults delete app.pixelshores.wallpaper hour` goes back to the clock
+    /// hidden, for looking at one time of day: `defaults write app.windward.wallpaper hour -float 17.2` holds
+    /// the light at that hour (relaunch to apply); `defaults delete app.windward.wallpaper hour` goes back to the clock
     static var hour: Double? { (d.object(forKey: "hour") as? NSNumber)?.doubleValue }
 
     /// What the engine needs to know (see Engine.set). The size comes from each display.
@@ -173,7 +173,7 @@ final class Renderer: @unchecked Sendable {
         timer = t
     }
 
-    // `defaults write app.pixelshores.wallpaper debugTiming -bool true` logs frame rate and cost every 10 s
+    // `defaults write app.windward.wallpaper debugTiming -bool true` logs frame rate and cost every 10 s
     private let debugTiming = UserDefaults.standard.bool(forKey: "debugTiming")
     private var statFrames = 0, statMs = 0.0, statStart = 0.0
 
@@ -357,7 +357,7 @@ final class WallpaperWindow: NSWindow {
 
 /// Whether the Mac runs on its battery, and a notification when that changes (plugged in or out).
 enum PowerSource {
-    static let changed = Notification.Name("PixelShoresPowerSourceChanged")
+    static let changed = Notification.Name("WindwardPowerSourceChanged")
 
     static func onBattery() -> Bool {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -510,8 +510,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateIcon(paused: Bool) {
         guard let button = statusItem?.button else { return }
         let name = paused ? "water.waves.slash" : "water.waves"
-        if let img = NSImage(systemSymbolName: name, accessibilityDescription: paused ? "Pixel Shores (paused)" : "Pixel Shores")
-            ?? NSImage(systemSymbolName: "water.waves", accessibilityDescription: "Pixel Shores") {
+        if let img = NSImage(systemSymbolName: name, accessibilityDescription: paused ? "Windward (paused)" : "Windward")
+            ?? NSImage(systemSymbolName: "water.waves", accessibilityDescription: "Windward") {
             img.isTemplate = true
             button.image = img
             button.title = ""
@@ -542,11 +542,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let screens = NSScreen.screens
         let ids = screens.map(Self.displayID)
         guard ids == windows.map(\.screenID) else {
-            NSLog("Pixel Shores: displays changed, rebuilding %d wallpaper window(s)", screens.count)
+            NSLog("Windward: displays changed, rebuilding %d wallpaper window(s)", screens.count)
             rebuildWindows()
             return
         }
-        NSLog("Pixel Shores: screen parameters changed, same displays, keeping the scenes")
+        NSLog("Windward: screen parameters changed, same displays, keeping the scenes")
         for (w, screen) in zip(windows, screens) { w.fit(to: screen, hud: Settings.hud, preview: preview) }
     }
     @objc private func powerChanged() {
@@ -638,8 +638,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         settings.keyEquivalent = ","
         menu.addItem(settings)
-        menu.addItem(item("About Pixel Shores", #selector(showAbout(_:)), nil, false))
-        menu.addItem(NSMenuItem(title: "Quit Pixel Shores", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(item("About Windward", #selector(showAbout(_:)), nil, false))
+        menu.addItem(NSMenuItem(title: "Quit Windward", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
     /// A line of information at the top of the menu: not clickable, and in full-strength text. A disabled
@@ -765,7 +765,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // a menu bar app isn't active, so bring it forward or the panel opens behind other windows
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [
-            .credits: NSAttributedString(string: "Living pixel-art coastlines for your desktop.\ngithub.com/notenti/pixel-shores"),
+            .credits: NSAttributedString(string: "Living pixel-art coastlines for your desktop.\ngithub.com/notenti/windward"),
         ])
     }
 
@@ -781,7 +781,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.showWelcome() }
     }
 
-    /// `defaults write app.pixelshores.wallpaper debugRender /some/folder` draws the menu, the Coast menu and the
+    /// `defaults write app.windward.wallpaper debugRender /some/folder` draws the menu, the Coast menu and the
     /// welcome into PNGs there, light and dark, once the shore is up, without opening anything on screen
     /// (see DebugRender). The key is removed once done.
     private func renderForDebugIfAsked() {
@@ -877,7 +877,7 @@ enum LoginItem {
         } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn't change Open at Login"
-            alert.informativeText = "\(error.localizedDescription)\n\nYou can add Pixel Shores in System Settings › General › Login Items."
+            alert.informativeText = "\(error.localizedDescription)\n\nYou can add Windward in System Settings › General › Login Items."
             alert.runModal()
         }
     }
@@ -890,7 +890,7 @@ extension NSFont {
 }
 
 @main
-struct PixelShoresApp {
+struct WindwardApp {
     @MainActor static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()

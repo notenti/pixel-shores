@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p build/snapshot/resources
-cp macos/PixelShores/Engine/Shores.metal build/snapshot/resources/
-cp -R macos/PixelShores/Data build/snapshot/resources/
-swiftc -O -swift-version 5 macos/PixelShores/Engine/*.swift tools/snapshot/main.swift -o build/snapshot/snapshot -framework Metal -framework QuartzCore
+cp macos/Windward/Engine/Windward.metal build/snapshot/resources/
+cp -R macos/Windward/Data build/snapshot/resources/
+swiftc -O -swift-version 5 macos/Windward/Engine/*.swift tools/snapshot/main.swift -o build/snapshot/snapshot -framework Metal -framework QuartzCore
 build/snapshot/snapshot build/snapshot/resources "$@"

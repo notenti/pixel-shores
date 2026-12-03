@@ -50,7 +50,7 @@ def fetch_one(b: dict, out: Path) -> None:
         host = urllib.parse.urlparse(ep).netloc
         body = urllib.parse.urlencode({"data": query(b)}).encode()
         req = urllib.request.Request(ep, data=body, headers={
-            "User-Agent": "pixel-shores-site-builder/1.0",
+            "User-Agent": "windward-site-builder/1.0",
             "Content-Type": "application/x-www-form-urlencoded",
         })
         try:

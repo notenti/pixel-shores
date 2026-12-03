@@ -12,7 +12,7 @@ mkdir -p "$OUT"
 IDS=("$@")
 if [ ${#IDS[@]} -eq 0 ]; then
   # every id in the menu: the COASTS and HAWAII lists in main.swift
-  IDS=($(sed -n '/^let COASTS/,/^let WEATHERS/p' macos/PixelShores/main.swift | grep -oE '^\s+\("[a-z]+"' | grep -oE '[a-z]+'))
+  IDS=($(sed -n '/^let COASTS/,/^let WEATHERS/p' macos/Windward/main.swift | grep -oE '^\s+\("[a-z]+"' | grep -oE '[a-z]+'))
 fi
 tools/snapshot/run.sh --coast "${IDS[0]}" --seed 1 --weather clear --hour 12.5 --size 216x140 --out "$OUT/${IDS[0]}.png"
 for id in "${IDS[@]:1}"; do

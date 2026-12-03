@@ -1,12 +1,12 @@
-# Pixel Shores
+# Windward
 
 **Living pixel-art coastlines for your Mac desktop.**
 
-[![macOS app](https://github.com/notenti/pixel-shores/actions/workflows/macos-app.yml/badge.svg)](https://github.com/notenti/pixel-shores/actions/workflows/macos-app.yml)
+[![macOS app](https://github.com/notenti/windward/actions/workflows/macos-app.yml/badge.svg)](https://github.com/notenti/windward/actions/workflows/macos-app.yml)
 
 ![Lagoon Villas, late afternoon: a seaplane taxis past the overwater villas while boats, mantas and swimmers move through the lagoon](docs/live.gif)
 
-Pixel Shores draws a seaside from above, one pixel at a time, and keeps it alive on your desktop. The tide comes in, boats head out at dawn, the beach fills up by lunch, fog burns off, lights come on at dusk, and some Friday nights there are fireworks. Every place is generated from a seed: sixteen kinds of coast, from a Maui lava point to an Antarctic ice coast, and a new one every day if you like. Thirteen real Hawaiian beaches, drawn from their OpenStreetMap layouts, sit alongside them.
+Windward draws a seaside from above, one pixel at a time, and keeps it alive on your desktop. The tide comes in, boats head out at dawn, the beach fills up by lunch, fog burns off, lights come on at dusk, and some Friday nights there are fireworks. Every place is generated from a seed: sixteen kinds of coast, from a Maui lava point to an Antarctic ice coast, and a new one every day if you like. Thirteen real Hawaiian beaches, drawn from their OpenStreetMap layouts, sit alongside them.
 
 ![One Friday on Riviera Cove, from before dawn to after the fireworks, in 12 seconds](docs/day.gif)
 
@@ -14,7 +14,7 @@ Pixel Shores draws a seaside from above, one pixel at a time, and keeps it alive
 
 ## The Mac app
 
-**Pixel Shores.app** lives in the menu bar and runs the scene as your wallpaper, behind your desktop icons, on every display and every Space.
+**Windward.app** lives in the menu bar and runs the scene as your wallpaper, behind your desktop icons, on every display and every Space.
 
 ### Through the day
 
@@ -32,13 +32,13 @@ Pixel Shores draws a seaside from above, one pixel at a time, and keeps it alive
 
 ### Get it
 
-**[Download Pixel Shores for Mac](https://github.com/notenti/pixel-shores/releases/latest/download/Pixel-Shores.zip)** (macOS 13 or later), unzip it, and move **Pixel Shores.app** to Applications. All versions are on the [releases page](https://github.com/notenti/pixel-shores/releases). The app isn't notarized, so the first time, right-click it and choose **Open**. If macOS still refuses, run `xattr -dr com.apple.quarantine "/Applications/Pixel Shores.app"`.
+**[Download Windward for Mac](https://github.com/notenti/windward/releases/latest/download/Windward.zip)** (macOS 13 or later), unzip it, and move **Windward.app** to Applications. All versions are on the [releases page](https://github.com/notenti/windward/releases). The app isn't notarized, so the first time, right-click it and choose **Open**. If macOS still refuses, run `xattr -dr com.apple.quarantine "/Applications/Windward.app"`.
 
 **Or build it** on your Mac. It needs macOS 13 or later and Apple's command line tools (`xcode-select --install`):
 
 ```sh
 ./macos/build.sh
-open "dist/Pixel Shores.app"
+open "dist/Windward.app"
 ```
 
 Either way you get one universal app for Apple silicon and Intel Macs.
@@ -86,7 +86,7 @@ It tries hard to stay out of your battery's way:
 
 Each display runs its own scene.
 
-macOS has no public API for animated third-party wallpapers. Like other live-wallpaper apps, Pixel Shores puts a click-through window just above the desktop picture and below your icons.
+macOS has no public API for animated third-party wallpapers. Like other live-wallpaper apps, Windward puts a click-through window just above the desktop picture and below your icons.
 
 ## Sixteen coasts
 
@@ -115,7 +115,7 @@ macOS has no public API for animated third-party wallpapers. Like other live-wal
 
 ![Thirteen Hawaiian beaches drawn from their real OpenStreetMap layouts](docs/hawaii.png)
 
-Besides the invented coasts, Pixel Shores draws thirteen real beaches on Oʻahu and Maui. Their coastline, sand, reef, roads, parking lots, buildings, pools and footpaths come from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors, ODbL), turned so the ocean is at the top. Cars drive the real roads with their headlights on after dark. Building windows light up at dusk, and towers throw shadows as long as they are tall.
+Besides the invented coasts, Windward draws thirteen real beaches on Oʻahu and Maui. Their coastline, sand, reef, roads, parking lots, buildings, pools and footpaths come from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors, ODbL), turned so the ocean is at the top. Cars drive the real roads with their headlights on after dark. Building windows light up at dusk, and towers throw shadows as long as they are tall.
 
 | id | beach | what's there |
 |---|---|---|
@@ -140,7 +140,7 @@ To refresh the map data or add a beach, edit `tools/beaches.json` and run the tw
 ```sh
 . bin/activate-hermit                 # puts the repo's pinned uv on your PATH (it downloads on first use)
 tools/fetch_osm.py osm/               # download OpenStreetMap features around each beach (Overpass API)
-tools/build_sites.py osm/             # rebuild macos/PixelShores/Data/sites.json
+tools/build_sites.py osm/             # rebuild macos/Windward/Data/sites.json
 ```
 
 ## Weather
@@ -185,9 +185,9 @@ tools/physics/run.sh --coasts waikiki --hours 7-12 --step 0.5           # a real
 
 | | |
 |---|---|
-| `macos/PixelShores/main.swift` | the app: menu bar, settings, the wallpaper windows and the frame timer |
-| `macos/PixelShores/Engine/` | the engine: `Scene*.swift` builds a place and moves what's in it, `Live.swift` runs its day, `Engine.swift` drives a display and the GPU, and `Shores.metal` draws the pixels |
-| `macos/PixelShores/Data/` | `coasts.json` (the sixteen coasts, times of day and weather) and `sites.json` (the real beaches' maps) |
+| `macos/Windward/main.swift` | the app: menu bar, settings, the wallpaper windows and the frame timer |
+| `macos/Windward/Engine/` | the engine: `Scene*.swift` builds a place and moves what's in it, `Live.swift` runs its day, `Engine.swift` drives a display and the GPU, and `Windward.metal` draws the pixels |
+| `macos/Windward/Data/` | `coasts.json` (the sixteen coasts, times of day and weather) and `sites.json` (the real beaches' maps) |
 | `macos/build.sh`, `macos/Info.plist`, `macos/AppIcon.iconset` | the build |
 | `tools/beaches.json`, `tools/fetch_osm.py`, `tools/build_sites.py` | the real beaches' OpenStreetMap data (uv scripts) |
 | `bin/` | [Hermit](https://cashapp.github.io/hermit/): the repo's pinned tools (uv) |
