@@ -282,7 +282,8 @@ final class LiveScene {
         let sheenK = 1 - 0.85 * min(1, wx.grey * 2.5 + wx.rain)
         live.sheenBase = q(lerp(TA.sheen.x, TB.sheen.x, f) * sheenK, 2048); live.sheenPath = q(lerp(TA.sheen.y, TB.sheen.y, f) * sheenK * lerp(1, 1.3 * moon, nightW), 2048)
         live.lights = lights
-        live.crowd = clamp((0.04 + 0.96 * day) * wx.crowd, 0, 1)
+        // (a few early birds once it's light, and nobody left on the sand after dark)
+        live.crowd = clamp((0.04 * (1 - lights) + 0.96 * day) * wx.crowd, 0, 1)
         live.walkers = clamp((0.12 + 0.88 * max(0.7 * day, bump(h, max(7.2, sunrise + 0.6), 1.1), bump(h, sunset - 0.2, 1.0))) * max(0.3, wx.crowd), 0, 1)
         live.surfers = clamp(max(bump(h, sunrise + 1.2, 1.3), bump(h, min(17, sunset - 1), 1.6), 0.35 * day) * max(0.2, wx.crowd), 0, 1)
         live.tide = sin(absH / 12.42 * Double.pi * 2 + LiveMath.hash(opts.seed, 7) * 6.28)
