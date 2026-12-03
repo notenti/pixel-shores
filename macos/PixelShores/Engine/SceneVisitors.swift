@@ -73,6 +73,7 @@ extension Happenings {
             if visitNoWay[v]! >= 3 { visitNoWay[v] = nil; visitOn[v] = arriving; noteSpot("visitor \(v.kind):\(v.i):\(v.k) \(arriving ? "in" : "out")", "no way") }
             return
         }
+        o.flow = true
         if clashes(o) { visitBlocked[v] = now.t + range(15, 30); o.cancel(); return }
         visitNoWay[v] = nil; visitBlocked[v] = nil
         o.kind = arriving ? "visitor in" : "visitor out"; o.flow = true
@@ -105,6 +106,7 @@ final class Stroll: Happening {
     }
 
     override func footprint() -> [P2] { along([way]) }
+    override func stops() -> [P2] { [arriving ? pathAt(way, way.L).p : pathAt(way, 0).p] }
 
     override func begin() {
         h.visitBusy.insert(v)

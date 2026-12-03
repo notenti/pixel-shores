@@ -674,7 +674,9 @@ final class Sandcastle: Happening {
         return nil
     }
     override var describe: String { String(format: "at (%.0f, %.0f)", c.x, c.y) }
-    override func footprint() -> [P2] { along([comeWay]) + [c, c + P2(-7, 0)] }
+    /// the child's way down, and the whole patch the castle and the child take up (not just its middle: anyone
+    /// passing must keep clear of all of it)
+    override func footprint() -> [P2] { along([comeWay]) + (foot?.cells ?? [c, c + P2(-7, 0)]) }
     override func begin() {
         legs = [Leg(who: 0, pl: comeWay, s: -0.01, v: h.range(2.6, 3.2), hideBefore: true)]
     }

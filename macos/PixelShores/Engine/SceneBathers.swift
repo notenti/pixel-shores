@@ -89,6 +89,7 @@ extension Happenings {
             if bathNoWay[b]! >= 3 { bathNoWay[b] = nil; bathOn[b.kind.rawValue][b.i] = arriving; noteSpot("\(b.kind) \(b.i) \(arriving ? "in" : "out")", "no way") }
             return
         }
+        o.flow = true
         if clashes(o) { o.cancel(); return }
         bathNoWay[b] = nil
         o.kind = arriving ? "bather in" : "bather out"; o.flow = true
@@ -193,6 +194,7 @@ final class Dip: Happening {
     }
 
     override func footprint() -> [P2] { along([way]) }
+    override func stops() -> [P2] { [pathAt(way, 0).p, pathAt(way, way.L).p] }
 
     override func begin() {
         h.bathBusy.insert(b)
