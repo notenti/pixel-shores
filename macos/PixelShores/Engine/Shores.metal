@@ -3,9 +3,9 @@
 // It draws one pixel of the frame, in order: the background, towels, the water surface
 // (caustics, surf, swash, rock foam, whitecaps, extra foam), the foam line on the sand, the
 // sprite layers and the fixed structure and canopy layers between them, clouds and fog, rain, the light
-// grade (sunlight, or the sky's light in shadow), lamplight on the ground, the sky on the water, lightning,
-// lights, glowing wave crests and fireworks. Colours stay on the engine's 0–255 scale and are truncated
-// after each step, as the engine's sprite layers are.
+// grade (sunlight, or the sky's light in shadow), lamplight on the ground, the low sun's haze, the sky on
+// the water, lightning, lights, glowing wave crests and fireworks. Colours stay on the engine's 0–255 scale
+// and are truncated after each step, as the engine's sprite layers are.
 //
 // The app compiles this at launch and puts `#define U_<name> <index>` lines in front, from the engine's
 // list of shader inputs (GU in SceneDraw.swift), so they're named in one place only. It is a compute kernel rather than a
@@ -175,17 +175,14 @@ kernel void shoresKernel(texture2d<float, access::write> target [[texture(0)]],
         if (dn >= 0.0 || wetSand) {
             const float px = float(x) - U[U_gcx], py = float(y) - U[U_gcy];
             const float a = px * U[U_gdx] + py * U[U_gdy], q = py * U[U_gdx] - px * U[U_gdy];
-            // a broad, soft-edged region toward the sun, broken up by slow swells drifting across it, so it never
-            // reads as one smooth patch; most of its light is in scattered glints, with only a faint glow between
-            const float w = precise::exp(-(a * a * U[U_gia] + q * q * U[U_gic]) * 0.45);
+            // a calm, broad glow toward the sun, breathing slowly with the swell: there, but not something
+            // the eye goes to (the glints on top of it are the engine's few sun glints)
+            const float w = precise::exp(-(a * a * U[U_gia] + q * q * U[U_gic]) * 0.22);
             const float T = U[U_sparkT];
-            const float sw = 0.5 + 0.25 * precise::sin(float(x) * 0.09 + float(y) * 0.21 + T * 0.5) + 0.25 * precise::sin(float(x) * 0.05 - float(y) * 0.13 - T * 0.35);
-            const float env = w * (0.3 + 0.95 * sw * sw);
+            const float sw = 0.5 + 0.25 * precise::sin(float(x) * 0.045 + float(y) * 0.11 + T * 0.25) + 0.25 * precise::sin(float(x) * 0.03 - float(y) * 0.07 - T * 0.18);
+            const float env = w * (0.7 + 0.3 * sw);
             if (wetSand) sheen = (sheenBase + sheenPath * env * 0.5) * (1.0 - (float(y) - shore[x]) / 5.0);
-            else {
-                const bool glint = hash2((x + int(y) * 3) >> 1, y, int(T * 2.5)) < env * 0.3;
-                sheen = sheenBase + sheenPath * (env * 0.3 + (glint ? 1.2 * min(1.0, env + 0.3) : 0.0));
-            }
+            else sheen = sheenBase + sheenPath * env * 0.55;
         }
     }
 
@@ -278,6 +275,14 @@ kernel void shoresKernel(texture2d<float, access::write> target [[texture(0)]],
         const float fire = float(lm >> 24) / 255.0;
         const float fl = 1.0 - fire * 0.3 * hash2(x >> 2, y >> 2, int(U[U_flick]));
         c = floor(min(float3(255), c + albedo * unpackc(lm) / 128.0 * U[U_illum] * fl));
+    }
+    // the low sun (or the moon) is off the picture, so its light comes in from that side as a faint haze over
+    // land and sea alike, which gives the glow on the water somewhere to come from
+    if (sheenPath > 0.0) {
+        const float px = float(x) - U[U_gcx], py = float(y) - U[U_gcy];
+        const float along = (px * U[U_gdx] + py * U[U_gdy]) / float(max(W, H));
+        const float haze = clamp(along * 1.4 + 0.15, 0.0, 1.0) * sheenPath;
+        if (haze > 0.0) c = mixP(c, float3(U[U_sheenR], U[U_sheenG], U[U_sheenB]), min(0.35, haze * 0.55));
     }
     if (sheen > 0.0) c = mixP(c, float3(U[U_sheenR], U[U_sheenG], U[U_sheenB]), min(0.5, sheen));
     // lightning lights up the clouds it's in, and the ground less
