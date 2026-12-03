@@ -553,9 +553,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.async { self.onBattery = PowerSource.onBattery(); self.updatePause() }
     }
     @objc private func displaysSlept() { screensAsleep = true; updatePause() }
-    @objc private func displaysWoke() { screensAsleep = false; updatePause() }
+    // Unlocking or waking also ends any screen saver: if its "stopped" notice never came (it was quit, say),
+    // the wallpaper mustn't stay paused for good. A screen saver that's still running says so again.
+    @objc private func displaysWoke() { screensAsleep = false; screenSaverRunning = false; updatePause() }
     @objc private func screenDidLock() { screenLocked = true; updatePause() }
-    @objc private func screenDidUnlock() { screenLocked = false; updatePause() }
+    @objc private func screenDidUnlock() { screenLocked = false; screenSaverRunning = false; updatePause() }
     @objc private func screenSaverStarted() { screenSaverRunning = true; updatePause() }
     @objc private func screenSaverStopped() { screenSaverRunning = false; updatePause() }
     @objc private func spaceChanged() { updatePause() }
