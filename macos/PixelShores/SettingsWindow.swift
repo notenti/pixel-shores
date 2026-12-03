@@ -79,7 +79,87 @@ final class SettingsWindowController: NSWindowController {
     }
 }
 
-/// Shown from the menu bar icon once the first shore is on the desktop, until it has been seen.
+/// The welcome's window: a small card under the menu bar icon.
+///
+/// A panel that doesn't activate the app, so it appears and takes clicks while you're in another app: macOS
+/// won't let a menu bar app bring itself forward, and a popover from an app in the background is never drawn.
+/// It's a real window, so VoiceOver can reach it, and it announces itself when it appears. It doesn't take the
+/// keyboard from the app you're in until you click it. Got It, Escape or a click anywhere else closes it.
+@MainActor
+final class WelcomePanel: NSPanel {
+    /// Called once, however it closes.
+    var onClose: (() -> Void)?
+    private let controller: NSViewController
+    private var clicksElsewhere: Any?
+
+    init(content: NSViewController, below button: NSStatusBarButton) {
+        controller = content
+        super.init(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        isFloatingPanel = true
+        level = .statusBar
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        title = "Welcome to Pixel Shores" // not drawn; it's what VoiceOver calls the window
+
+        // the popover look: the system's popover material, rounded
+        let card = NSVisualEffectView()
+        card.material = .popover
+        card.state = .active
+        card.wantsLayer = true
+        card.layer?.cornerRadius = 12
+        card.layer?.masksToBounds = true
+        let view = content.view
+        view.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: card.topAnchor),
+            view.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+        ])
+        contentView = card
+        card.layoutSubtreeIfNeeded()
+        let size = card.fittingSize
+        setContentSize(size)
+
+        // just under the icon, centred on it but kept on the screen
+        if let w = button.window {
+            let icon = w.convertToScreen(button.convert(button.bounds, to: nil))
+            let visible = (w.screen ?? NSScreen.main)?.visibleFrame ?? icon
+            let x = min(max(icon.midX - size.width / 2, visible.minX + 8), visible.maxX - size.width - 8)
+            setFrameOrigin(NSPoint(x: x.rounded(), y: (icon.minY - size.height - 6).rounded()))
+        }
+    }
+
+    // takes the keyboard once clicked (so Return presses Got It), without bringing the app forward
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { close() }
+
+    func present() {
+        orderFrontRegardless()
+        clicksElsewhere = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            MainActor.assumeIsolated { self?.close() }
+        }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: "Pixel Shores: your shore is on the desktop. Pixel Shores lives in the menu bar.",
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+    }
+
+    override func close() {
+        if let m = clicksElsewhere { NSEvent.removeMonitor(m); clicksElsewhere = nil }
+        super.close()
+        let done = onClose
+        onClose = nil
+        done?()
+    }
+}
+
+/// What the welcome says, shown once the first shore is on the desktop, until it has been seen.
 @MainActor
 final class WelcomeViewController: NSViewController {
     private let place: String?
@@ -115,6 +195,8 @@ final class WelcomeViewController: NSViewController {
         login.target = self; login.action = #selector(toggleLogin)
         login.controlSize = .small
         let loginLabel = NSTextField(labelWithString: "Open at Login")
+        // the switch says what it's for itself, or VoiceOver reads it as just "switch, off"
+        login.setAccessibilityLabel("Open Pixel Shores at login")
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let loginRow = NSStackView(views: [loginLabel, spacer, login])
