@@ -72,9 +72,9 @@ extension Scene {
     func treeShadow(_ pix: [P2], _ h: Double) {
         var seen = Set<Int>()
         for p in pix {
-            let X = Num.round(p.x + SV.x * h), Y = Num.round(p.y + SV.y * h), k = Int(Y) * W + Int(X)
+            let X = Num.round(p.x), Y = Num.round(p.y), k = Int(Y) * W + Int(X)
             if seen.contains(k) { continue }
-            seen.insert(k); shadeAt(X, Y, amt)
+            seen.insert(k); cast(X, Y, h * 0.55, h, 1)
         }
     }
     func broadTree(_ cx: Double, _ cy: Double, _ r: Double, _ cols: [RGB]) {
@@ -271,14 +271,14 @@ extension Scene {
         }
         // palm shadows
         for pl in palms {
-            let ox = SV.x * pl.h * 2.2, oy = SV.y * pl.h * 2.2, steps = Num.round(Num.hypot(ox, oy))
-            var k = 0.0
-            while k < steps { shadeAt(pl.x + ox * k / steps, pl.y + oy * k / steps, amt); k += 1 }
+            // the trunk, then the crown at the top of it
+            let K = pl.h * 2.2
+            cast(pl.x, pl.y, 0, K, 1)
             var seen = Set<Int>()
             palmPixels(pl, 0) { x, y, _, _, _, _ in
-                let X = x + Num.round(ox), Y = y + Num.round(oy), key = Int(Y) * W + Int(X)
+                let key = Int(y) * W + Int(x)
                 if seen.contains(key) { return }
-                seen.insert(key); shadeAt(X, Y, amt)
+                seen.insert(key); cast(x, y, K * 0.92, K, 1)
             }
         }
     }

@@ -2,8 +2,8 @@
 // which two times of day to blend, the day's weather plan hour by hour, how busy the beach is, the tide,
 // the sea breeze, lights at dusk and fireworks on Friday and Saturday nights.
 //
-// A scene is built for each time of day the light passes through (morning, midday, golden, sunset,
-// night); the first one built does all the drawing, the others give their lit ground and shadows. Upcoming
+// A scene is built for each time of day the light passes through (blue hour, sunrise, morning, midday,
+// golden, sunset, blue hour again, night); the first one built does all the drawing, the others give their lit ground and shadows. Upcoming
 // ones are built on a background queue ahead of time, so changing light never stalls the animation.
 
 import Foundation
@@ -85,6 +85,12 @@ enum Daylight {
         let y: Int = c.year ?? 2026, m: Int = c.month ?? 1, day: Int = c.day ?? 1
         return Double(y * 10000 + m * 100 + day)
     }
+    /// how much of the moon is lit on date (0 new, 1 full), from the mean synodic month
+    static func moonLit(_ date: Date) -> Double {
+        let days = (date.timeIntervalSince1970 - 947_182_440) / 86_400 // a new moon: 6 January 2000, 18:14 UTC
+        let phase = Num.modP(days / 29.530589, 1)
+        return (1 - cos(phase * 2 * Double.pi)) / 2
+    }
     /// fireworks over the water: Friday and Saturday nights at nine, and New Year's midnight
     static func fireworksOn(_ date: Date, _ h: Double) -> Bool {
         let c = Calendar.current.dateComponents([.month, .day, .weekday], from: date)
@@ -115,6 +121,7 @@ final class LiveScene {
     private(set) var primary: Scene?
     private var plan = WeatherPlan(key: "clear"), planDay = -1.0
     private var blendBuf: [UInt32] = [], blendKey = "", baseKey = ""
+    private var shadeBuf: [UInt8] = [], shadeKey = ""
     /// Where upcoming scenes are built; they come back to `deliver` (Engine.queue) when done.
     static let buildQueue = DispatchQueue(label: "pixelshores.build", qos: .utility)
     private let deliver: DispatchQueue
@@ -166,7 +173,8 @@ final class LiveScene {
         if opts.sunrise == nil || opts.sunset == nil { (sunrise, sunset) = Daylight.sunTimes(Daylight.LAT[biome] ?? 30, date) }
         if let s = opts.sunrise { sunrise = s }
         if let s = opts.sunset { sunset = s }
-        KF = [(sunrise - 1.0, "night"), (sunrise + 1.0, "morning"), (12.5, "midday"), (sunset - 1.6, "golden"), (sunset + 0.1, "sunset"), (sunset + 1.1, "night")]
+        KF = [(sunrise - 1.2, "night"), (sunrise - 0.45, "dusk"), (sunrise + 0.25, "dawn"), (sunrise + 1.7, "morning"), (12.5, "midday"), (sunset - 1.6, "golden"),
+              (sunset + 0.1, "sunset"), (sunset + 0.6, "dusk"), (sunset + 1.4, "night")]
     }
     func keyframes(_ h: Double) -> (String, String, Double) {
         if h < KF[0].0 || h >= KF[KF.count - 1].0 { return ("night", "night", 0) }
@@ -190,6 +198,27 @@ final class LiveScene {
         blendKey = key
         return blendBuf
     }
+    /// the shadows for where the sun is now, redrawn whenever it has moved a little: in the background, keeping
+    /// the last ones until the new ones are ready (only the very first are drawn here and now)
+    private var shadeJob = false
+    private func shadows(_ s: Scene, _ sv: RGB) -> ([UInt8], String) {
+        let qx = Num.round(sv.x * 16), qy = Num.round(sv.y * 16), key = "sv\(Int(qx)),\(Int(qy))"
+        let q = RGB(qx / 16, qy / 16, 0)
+        if shadeBuf.isEmpty { s.shadowMask(q, into: &shadeBuf); shadeKey = key }
+        else if key != shadeKey && !shadeJob {
+            shadeJob = true
+            LiveScene.buildQueue.async { [weak self] in
+                var m: [UInt8] = []
+                s.shadowMask(q, into: &m)
+                self?.deliver.async { [weak self] in
+                    guard let self else { return }
+                    self.shadeJob = false
+                    if s === (self.primary ?? s) { self.shadeBuf = m; self.shadeKey = key }
+                }
+            }
+        }
+        return (shadeBuf, shadeKey)
+    }
     /// the weather plan and daylight for date's day, and the clock hour to show
     func hourOf(_ date: Date, _ hourOverride: Double?) -> Double {
         let dk = Daylight.dayKey(date)
@@ -207,10 +236,12 @@ final class LiveScene {
     }
 
     private static let TODS = EngineData.tods
-    private static func tod(_ k: String) -> (mul: RGB, add: RGB, glint: Double, glintC: RGB, amt: Double, sv: RGB) {
+    private static func tod(_ k: String) -> (mul: RGB, add: RGB, glint: Double, glintC: RGB, amt: Double, sv: RGB, sheen: RGB, shMul: RGB, shAdd: RGB, rim: Double, warm: Double, warmC: RGB) {
         let t = TODS[k]
-        let sv = t["sv"].nums
-        return (t["mul"].rgb, t["add"].rgb, t["glint"].num ?? 0, t["glintC"].rgb, t["amt"].num ?? 0.3, RGB(sv[0], sv[1], 0))
+        let sv = t["sv"].nums, sh = t["sheen"].nums
+        return (t["mul"].rgb, t["add"].rgb, t["glint"].num ?? 0, t["glintC"].rgb, t["amt"].num ?? 0.3, RGB(sv[0], sv[1], 0),
+                RGB(sh.first ?? 0, sh.count > 1 ? sh[1] : 0, 0), t["shade"]["mul"].rgb, t["shade"]["add"].rgb,
+                t["rim"].num ?? 0, t["warm"].num ?? 0, t["warmC"].nums.count >= 3 ? t["warmC"].rgb : RGB(255, 255, 255))
     }
 
     /// Draw the frame at `date` (wall clock) and `tAnim` (seconds of animation) into gp, plus fireworks.
@@ -224,7 +255,9 @@ final class LiveScene {
         let TA = LiveScene.tod(a), TB = LiveScene.tod(b)
         let wx = plan.at(h)
         let S = LiveMath.smooth, lerp = LiveMath.lerp, clamp = LiveMath.clamp, bump = LiveMath.bump
-        let day = S(7.5, 11, h) * (1 - S(16.5, 19.5, h))
+        // the beach fills after the sun's well up and empties toward sunset, so a winter day is short, but even
+        // on a long summer evening people head home for dinner
+        let day = S(max(7.5, sunrise + 0.8), max(11, sunrise + 3.5), h) * (1 - S(min(16.5, sunset - 2), min(19.5, sunset + 0.5), h))
         let lights = max(1 - S(sunrise - 0.6, sunrise + 0.4, h), S(sunset - 0.2, sunset + 0.9, h))
         let absH = date.timeIntervalSince1970 * 1000 / 3.6e6
         func mix3(_ p: RGB, _ q: RGB, _ t: Double) -> RGB { RGB(lerp(p.x, q.x, t), lerp(p.y, q.y, t), lerp(p.z, q.z, t)) }
@@ -235,18 +268,32 @@ final class LiveScene {
         live.hour = h
         // the light changes over minutes, so it moves in steps well under one colour level
         live.gradeMul = q3(mix3(TA.mul, TB.mul, f), 2048); live.gradeAdd = q3(mix3(TA.add, TB.add, f), 16)
-        live.glint = lerp(TA.glint, TB.glint, f) * (1 - 0.8 * min(1, wx.grey * 2.5 + wx.rain)); live.glintC = mix3(TA.glintC, TB.glintC, f)
+        live.shadeMul = q3(mix3(TA.shMul, TB.shMul, f), 2048); live.shadeAdd = q3(mix3(TA.shAdd, TB.shAdd, f), 16)
+        // nights follow the moon: brighter, with a moonlit path and moon shadows, when it's full; darker when it's new
+        let nightW = (a == "night" ? 1 - f : 0) + (b == "night" ? f : 0), moon = Daylight.moonLit(date)
+        let moonK = lerp(1, 0.72 + 0.5 * moon, nightW)
+        live.gradeMul = q3(RGB(live.gradeMul.x * moonK, live.gradeMul.y * moonK, live.gradeMul.z * moonK), 2048)
+        live.shadeMul = q3(RGB(live.shadeMul.x * moonK, live.shadeMul.y * moonK, live.shadeMul.z * moonK), 2048)
+        live.rim = q(lerp(TA.rim, TB.rim, f), 2048); live.warm = q(lerp(TA.warm, TB.warm, f), 2048); live.warmC = q3(mix3(TA.warmC, TB.warmC, f), 16)
+        // under a grey sky the light comes from everywhere, so shadows fade
+        live.shadeK = q((1 - min(1, wx.grey * 2.2)) * lerp(1, moon, nightW), 2048)
+        live.glint = lerp(TA.glint, TB.glint, f) * (1 - 0.8 * min(1, wx.grey * 2.5 + wx.rain)) * lerp(1, 0.2 + moon, nightW); live.glintC = mix3(TA.glintC, TB.glintC, f)
+        // the sky on the water fades under cloud and rain like the glints do
+        let sheenK = 1 - 0.85 * min(1, wx.grey * 2.5 + wx.rain)
+        live.sheenBase = q(lerp(TA.sheen.x, TB.sheen.x, f) * sheenK, 2048); live.sheenPath = q(lerp(TA.sheen.y, TB.sheen.y, f) * sheenK * lerp(1, 1.3 * moon, nightW), 2048)
         live.lights = lights
         live.crowd = clamp((0.04 + 0.96 * day) * wx.crowd, 0, 1)
-        live.walkers = clamp((0.12 + 0.88 * max(0.7 * day, bump(h, 7.2, 1.1), bump(h, sunset - 0.2, 1.0))) * max(0.3, wx.crowd), 0, 1)
-        live.surfers = clamp(max(bump(h, sunrise + 1.2, 1.3), bump(h, 17, 1.6), 0.35 * day) * max(0.2, wx.crowd), 0, 1)
+        live.walkers = clamp((0.12 + 0.88 * max(0.7 * day, bump(h, max(7.2, sunrise + 0.6), 1.1), bump(h, sunset - 0.2, 1.0))) * max(0.3, wx.crowd), 0, 1)
+        live.surfers = clamp(max(bump(h, sunrise + 1.2, 1.3), bump(h, min(17, sunset - 1), 1.6), 0.35 * day) * max(0.2, wx.crowd), 0, 1)
         live.tide = sin(absH / 12.42 * Double.pi * 2 + LiveMath.hash(opts.seed, 7) * 6.28)
         live.wind = clamp(0.15 + 0.55 * S(11, 15, h) * (1 - S(18, 21, h)) + wx.wind, 0, 1)
+        live.lightning = wx.rain > 1.2
         live.fog = wx.fog; live.clouds = wx.clouds; live.rain = wx.rain; live.grey = q(wx.grey, 2048); live.dark = q(wx.dark, 2048)
         let near = f < 0.5 ? cache[a]! : cache[b]!, s = primary ?? near
-        live.wshade = near.wshade
         live.amt = lerp(TA.amt, TB.amt, f)
         live.sv = RGB(lerp(TA.sv.x, TB.sv.x, f), lerp(TA.sv.y, TB.sv.y, f), 0)
+        let (shadows, shKey) = self.shadows(s, live.sv)
+        live.wshade = shadows
         s.draw(tAnim, live, gp)
         // fireworks add light, so they go into a layer the shader adds on top; cleared while they last
         let fw = opts.fireworks && biome != "antarctic" && Daylight.fireworksOn(date, h) && lights > 0.6
@@ -262,7 +309,7 @@ final class LiveScene {
         building = building.filter { $0 == ka || $0 == kb || $0 == next }
         return LiveInfo(hour: h, from: a, to: b, f: f, biomeName: s.B["name"].str ?? "", place: s.B["place"].str ?? "", weather: plan.name, next: next,
                         sunrise: sunrise, sunset: sunset, fireworks: fw, crowd: live.crowd, tide: live.tide,
-                        baseKey: baseKey, wshKey: f < 0.5 ? a : b, base: base, wshade: near.wshade, scene: s)
+                        baseKey: baseKey, wshKey: shKey, base: base, wshade: shadows, scene: s)
     }
 
     static let FW: [RGB] = [RGB(255, 90, 90), RGB(255, 210, 90), RGB(120, 220, 255), RGB(190, 130, 255), RGB(140, 255, 160), RGB(255, 255, 255), RGB(255, 150, 60)]

@@ -7,6 +7,9 @@
 
 import Foundation
 
+/// Something that casts a shadow: a pixel standing from height k0 to k1 (see Scene.cast).
+struct Caster { var x: Float, y: Float, k0: Float, k1: Float, s: UInt8 }
+
 struct SceneOptions {
     var biome: String = "auto"
     var tod: String = "midday"
@@ -78,7 +81,11 @@ final class Scene {
 
     // MARK: layers and things
     var over: [UInt32] = [], canopy: [UInt32] = []   // structures over water/land; tree crowns above moving things
-    var wshade: [UInt8] = [], occ: [UInt8] = []     // shadows cast on water; what's taken
+    /// how deep in shadow each pixel is (0–255), on land and water, for this time of day's sun: the shader
+    /// lights it with the sky rather than the sun. The live wallpaper redraws it from `casters` as the sun moves.
+    var wshade: [UInt8] = [], occ: [UInt8] = []
+    /// everything that casts a shadow, and how high whatever stands on each pixel reaches (in units of SV)
+    var casters: [Caster] = [], topH: [Float] = [], floatH: [Float] = []
     var amt = 0.0
     var boats: [Boat] = []
     var villaLights: [SceneLight] = []
@@ -98,6 +105,8 @@ final class Scene {
     var swimmers: [Swimmer] = [], snorkelers: [Snorkeler] = [], surfers: [Surfer] = [], walkers: [Walker] = []
     var cars: [Car] = [], strollers: [Stroller] = [], kites: [Kite] = [], volley: Volley? = nil, birds: [Bird] = []
     var poolSwimmers: [PoolSwimmer] = [], diver: P2? = nil, rockTorches: [P2] = []
+    /// street lamps along the roads and the promenade, lit after dark
+    var streetLamps: [P2] = []
     // the caustic grid, the breaking-wave noise, the cloud and fog fields
     var cg = 9.0, cgw = 0, cgh = 0, cox: [Float] = [], coy: [Float] = [], cph: [Float] = [], breakN: [Float] = []
     var cloudTex: NoiseTex? = nil, fogTex: NoiseTex? = nil
@@ -152,9 +161,10 @@ final class Scene {
         buildWaterColours()
         buildLandColours()
         over = [UInt32](repeating: 0, count: N); canopy = over
-        wshade = [UInt8](repeating: 0, count: N); occ = wshade
+        wshade = [UInt8](repeating: 0, count: N); occ = wshade; topH = [Float](repeating: 0, count: N); floatH = topH
         amt = (TOD["amt"].num ?? 0) * (WX["amt"].num ?? 1)
         buildSitePlaces()
+        let ground = base
         buildStructures()
         buildProps()
         buildVillages()
@@ -163,6 +173,10 @@ final class Scene {
         carState = Array(repeating: (false, 0, 0, 0, 0), count: cars.count)
         buildTraffic()
         if opts.live { buildLiveExtras() }
+        buildStreetLamps()
+        // things set down on the ground (loungers, huts, umbrellas) stand a little above it, out of the low shadows
+        for i in 0..<N where base[i] != ground[i] && topH[i] == 0 && floatH[i] == 0 { topH[i] = 0.6 }
+        shadowMask(SV, into: &wshade)
     }
 
     // MARK: - real place: sample the site grid onto the canvas

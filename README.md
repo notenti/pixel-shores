@@ -18,13 +18,14 @@ Pixel Shores draws a seaside from above, one pixel at a time, and keeps it alive
 
 ### Through the day
 
-* **Light** follows your clock and blends smoothly from dawn to night. Sunrise and sunset follow the coast's real latitude and today's date: Cornwall is dark by five in December, and Iceland barely gets dark in June.
+* **Light** follows your clock and blends smoothly through blue hour, a pink-gold sunrise, the day, golden hour, sunset and blue hour again. Sunrise and sunset follow the coast's real latitude and today's date: Cornwall is dark by five in December, and Iceland barely gets dark in June.
+* **Shadows move with the sun.** Every palm, tree, hut and building casts a shadow from its height, so shadows swing round and stretch out all afternoon. They're lit by the cool sky, not the warm sun, and they fade under grey skies. A low sun puts a warm edge on roofs and treetops, gilds the clouds, and lays a rippling golden path across the sea.
 * **People** arrive through the morning, crowd the sand after lunch and drift home at dusk. Surfers paddle out at dawn and late afternoon, and walkers come out early and at sunset.
 * **Boats keep schedules.** Fishing boats run at dawn and again in the afternoon, tour boats and seaplanes run during the day, and trawlers work through the night with their lights on.
 * **Nothing passes through anything.** Boats steer around piers, villas, rocks, moored boats and swimmers; whales, dolphins and turtles keep to their own water; beach walkers step around towels and seals; and on the real beaches, cars and people on the footpaths take turns at junctions and crossings.
 * **The sea moves:** a 12.4-hour tide moves the waterline up and down the beach, and an afternoon sea breeze adds whitecaps.
-* **Each day has its own weather** suited to the coast: morning fog that burns off by eleven, afternoon cloud, passing showers, an afternoon storm, overcast, or clear.
-* **After dark**, windows, lanterns, torches, lighthouse beams, boat lights and bonfires come on, and the Maldives lagoon glows blue where the waves break.
+* **Each day has its own weather** suited to the coast: morning fog that burns off by eleven, afternoon cloud, passing showers, an afternoon thunderstorm, overcast, or clear.
+* **After dark**, windows, lanterns, street lamps, torches, lighthouse beams, boat lights and bonfires come on. They throw warm pools of light on the ground (fires flicker) and leave rippling reflections on the water, and the Maldives lagoon glows blue where the waves break. Nights follow the real moon: dark at new moon, and silvery with a moonlit path at full moon.
 * **Comings and goings:** now and then a car pulls over at the kerb and a family gets out, walks down to the sand, rolls out a towel and heads into the sea; later they come back, pack up and drive off into the traffic. Where there's no road, people walk in along a path. More arrive as the beach fills up and more leave as it empties.
 * **Now and then, something happens:** a bigger wave runs up the sand and carries off someone's flip-flops; the wind takes an empty towel down the beach and its owner runs out of the sea after it; a shower blows through; a green sea turtle hauls out at the water's edge to bask; a child digs a sandcastle until the tide takes it; a lifeguard paddles out to a swimmer in trouble; a crew launches an outrigger canoe; someone wades the shallows casting a throw net at dawn or dusk; a tour helicopter flies over. None of them comes round on a schedule, and the beach walkers step around whatever's been put down.
 * **Events:** fireworks over the water on Friday and Saturday nights at nine, and at midnight on New Year's Eve. On Lava Point, a cliff diver jumps at sunset.
@@ -151,13 +152,15 @@ Weather is drawn before the time-of-day light, so fog turns orange at sunset, an
 * **A seed is a place.** The shoreline, rocks, villages, trees, props, boats and wildlife all come from one seeded random sequence, kept separate from the light and weather, so a place looks the same at every hour and in every weather. The generator keeps to exact arithmetic (`Engine/Numbers.swift`), so a seed gives the same place on every Mac.
 * **Sharp pixels at any size.** Art is drawn on a grid of screen ÷ pixel-size pixels and enlarged by a whole number, centred. Rocks, water depth and surf grow with the canvas, while people and boats keep their pixel size, so a bigger screen shows more coast rather than bigger blocks.
 * **Everything has its own space.** Whatever stays put or wanders a little (a moored boat, a swimmer, a turtle, a seal) gets a spot where everything it can reach is clear. Whatever crosses the whole scene (a boat under way, a whale and her calf, a dolphin pod, a beach walker) gets a course of its own, worked out once for the place, that swings out around everything already there and every course before it, so courses never cross, whatever the speeds (`Engine/SceneSpace.swift`). Cars and strollers move on the real roads and footpaths, and only one at a time goes through any place where two of them could touch (`Engine/SceneTraffic.swift`).
-* **Five lit scenes, blended.** Each time of day (morning, midday, golden hour, sunset, night) has its own lit ground, with shadows that point the right way. As the hours pass the wallpaper blends between them, and builds the next one in the background before it's needed.
+* **Seven times of day, blended.** Each time of day (blue hour, sunrise, morning, midday, golden hour, sunset, night) has its own light for the sun and for the shade. As the hours pass the wallpaper blends between them, and builds the next one in the background before it's needed. Everything that casts a shadow is recorded with its height, so the shadows are redrawn for wherever the sun is, a few milliseconds each time it moves.
 
 To see a place without running the app, `tools/snapshot/run.sh` renders a frame of any coast with the app's own engine:
 
 ```sh
 tools/snapshot/run.sh --coast waikiki --hour 16.5 --out waikiki.png
 tools/snapshot/run.sh --coast cornwall --seed 12 --weather storm --hour 15 --scale 2 --out storm.png
+tools/snapshot/run.sh --coast riviera --hours 15:19:0.25 --out frames/      # a run of hours, one PNG each
+tools/snapshot/run.sh --coast maui --date 2026-12-24 --hour 22 --out moon.png # another day (a full moon)
 ```
 
 Three whole days, as video, are in `docs/timelapse/`.

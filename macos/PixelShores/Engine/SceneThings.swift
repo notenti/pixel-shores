@@ -56,12 +56,63 @@ extension Scene {
         if sc != 0 { c = Colour.mix(c, RGB(236, 240, 244), 0.45 * sc) }
         let X = Num.round(x), Y = Num.round(y); if inB(X, Y) { canopy[Int(Y) * W + Int(X)] = Colour.pack(c) }
     }
-    @inline(__always) func shadeAt(_ x: Double, _ y: Double, _ a: Double) {
+    /// Something standing at (x, y) from height k0 to k1 (in units of the sun's shadow vector SV: a point at
+    /// height k casts its shadow k·SV away), with a shadow `strength` relative to a time of day's shadows.
+    /// The shadows themselves are drawn by shadowMask for wherever the sun is, so they move with it.
+    @inline(__always) func cast(_ x: Double, _ y: Double, _ k0: Double, _ k1: Double, _ strength: Double) {
         let X = Num.round(x), Y = Num.round(y)
-        if !inB(X, Y) { return }
-        let i = Int(Y) * W + Int(X)
-        if T[i] == 0 { wshade[i] = 1; return }
-        base[i] = Colour.pack(Colour.mix(Colour.unpack(base[i]), Colour.SHADOW, a))
+        casters.append(Caster(x: Float(X), y: Float(Y), k0: Float(k0), k1: Float(k1), s: UInt8(min(255, Num.round(strength * 255)))))
+        // what stands on the ground (a wall, a trunk) fills the pixel up to its top; a crown or a canopy floats there
+        if inB(X, Y) {
+            let i = Int(Y) * W + Int(X)
+            if k0 == 0 { if Float(k1) > topH[i] { topH[i] = Float(k1) } } else if Float(k1) > floatH[i] { floatH[i] = Float(k1) }
+        }
+    }
+    /// The shadows for the sun's shadow vector sv: how deep in shadow each pixel is (0–255). Each part of a
+    /// caster sends a ray down toward the ground k·sv away, and the shadow falls on the first thing the ray
+    /// meets: on a roof h high it lands only (k − h)·sv away, so a tree's shadow steps back toward the tree where
+    /// it climbs onto a house; on anything as tall as the part casting it (a wall, or the caster itself) it's
+    /// out of sight. A crown or a canopy catches the shadows of taller things only; its own and lower ones pass
+    /// beneath it.
+    func shadowMask(_ sv: RGB, into m: inout [UInt8]) {
+        if m.count != N { m = [UInt8](repeating: 0, count: N) } else { for i in 0..<N { m[i] = 0 } }
+        let sx = Float(sv.x), sy = Float(sv.y), len = (sx * sx + sy * sy).squareRoot(), Wf = Float(W), Hf = Float(H)
+        casters.withUnsafeBufferPointer { cs in
+            topH.withUnsafeBufferPointer { top in floatH.withUnsafeBufferPointer { fl in
+                m.withUnsafeMutableBufferPointer { M in
+                    for c in cs {
+                        let span = c.k1 - c.k0, n = span > 0 ? max(1, Int((len * span / 0.7).rounded(.up))) : 0
+                        let own = c.x >= 0 && c.y >= 0 && c.x < Wf && c.y < Hf ? Int(c.y) * W + Int(c.x) : -1
+                        // a wall with as tall a wall right behind it (inside a building) casts nothing that shows
+                        if c.k0 == 0 && len > 0.01 {
+                            let nx = (c.x + sx / len).rounded(), ny = (c.y + sy / len).rounded()
+                            if nx >= 0 && ny >= 0 && nx < Wf && ny < Hf { let j = Int(ny) * W + Int(nx); if j != own && top[j] >= c.k1 - 0.02 { continue } }
+                        }
+                        for j in 0...n {
+                            let k = n == 0 ? c.k0 : c.k0 + span * Float(j) / Float(n)
+                            // march down the ray a pixel at a time, from the caster to the ground
+                            let steps = max(1, Int((len * k).rounded(.up))), dx = sx * k / Float(steps), dy = sy * k / Float(steps)
+                            var t = 1
+                            while t <= steps {
+                                let X = (c.x + dx * Float(t)).rounded(), Y = (c.y + dy * Float(t)).rounded()
+                                if X < 0 || Y < 0 || X >= Wf || Y >= Hf { break }
+                                let i = Int(Y) * W + Int(X), z = k * (1 - Float(t) / Float(steps))
+                                if i != own && fl[i] > 0 && fl[i] >= z && fl[i] < k - 0.02 {
+                                    if M[i] < c.s { M[i] = c.s }   // a lower canopy catches it
+                                    break
+                                }
+                                if i != own && top[i] >= z {
+                                    // on whatever stands here, unless that's out of sight under a canopy over it
+                                    if top[i] < k - 0.02 && fl[i] <= top[i] && M[i] < c.s { M[i] = c.s }
+                                    break
+                                }
+                                t += 1
+                            }
+                        }
+                    }
+                }
+            } }
+        }
     }
     func stamp(_ grid: [String], _ x0: Double, _ y0: Double, _ colors: [Character: RGB], _ setter: ((Double, Double, RGB) -> Void)? = nil) {
         for (r, row) in grid.enumerated() {
@@ -102,7 +153,7 @@ extension Scene {
         return nil
     }
     func shadowRect(_ x: Double, _ y: Double, _ w: Double, _ h: Double, _ k: Double = 1) {
-        for yy in 0..<Int(h) { for xx in 0..<Int(w) { shadeAt(x + Double(xx) + SV.x * k, y + Double(yy) + SV.y * k, amt * 0.8) } }
+        for yy in 0..<Int(h) { for xx in 0..<Int(w) { cast(x + Double(xx), y + Double(yy), 0, k, 0.8) } }
     }
     /// pre-roll so time of day never changes the random sequence
     func roll() -> [Double] { let a = R(), b = R(), c = R(), d = R(); return [a, b, c, d] }
@@ -133,7 +184,7 @@ extension Scene {
             return
         }
         var y = -r
-        while y <= r { var x = -r; while x <= r { if x * x + y * y <= r * r { shadeAt(cx + x + SV.x * 0.8, cy + y + SV.y * 0.8, amt) }; x += 1 }; y += 1 }
+        while y <= r { var x = -r; while x <= r { if x * x + y * y <= r * r { cast(cx + x, cy + y, 0.8, 0.8, 1) }; x += 1 }; y += 1 }
         y = -r
         while y <= r {
             var x = -r
@@ -163,7 +214,7 @@ extension Scene {
 
     func lounger(_ x: Double, _ y: Double, _ c: RGB) {
         let r = roll()
-        for yy in 0..<7 { for xx in 0..<3 { shadeAt(x + Double(xx) + SV.x * 0.4, y + Double(yy) + SV.y * 0.4, amt * 0.7) } }
+        for yy in 0..<7 { for xx in 0..<3 { cast(x + Double(xx), y + Double(yy), 0.4, 0.4, 0.7) } }
         for yy in 0..<7 { for xx in 0..<3 {
             bset(x + Double(xx), y + Double(yy), (xx == 0 || xx == 2) ? RGB(236, 236, 232) : (yy < 2 ? Colour.mix(c, Colour.WHITE, 0.3) : c))
         } }
@@ -349,7 +400,7 @@ extension Scene {
             "shop": [RGB(214, 206, 190), RGB(196, 192, 184), RGB(226, 222, 212), RGB(180, 170, 150)],
             "tower": [RGB(236, 238, 240), RGB(218, 222, 226), RGB(244, 242, 236), RGB(206, 210, 214)],
             "church": [RGB(140, 60, 48)], "roof": [RGB(96, 120, 80), RGB(150, 110, 70), RGB(112, 114, 120)], "shed": [RGB(150, 150, 146), RGB(120, 126, 120)]]
-        var bOwner = [Int32](repeating: -1, count: N), bLev = [UInt8](repeating: 0, count: N)
+        var bOwner = [Int32](repeating: -1, count: N)
         struct Bld { var kind: String; var lev: Double; var pts: [P2]; var pix: [Int]; var bi: Int }
         var blds: [Bld] = []
         let lx = -SV.x, ly = -SV.y, llh = Num.hypot(lx, ly), ll = llh == 0 ? 1 : llh
@@ -358,7 +409,7 @@ extension Scene {
             let pix = polyPixels(pts).filter { T[$0] != 0 && T[$0] != 6 && T[$0] != 8 }
             if pix.count < 2 { continue }
             let cols = roofCols[kind] ?? roofCols["house"]!, rc = cols[Int((Noise.hash2(Double(bi), 7, sd + 154) * Double(cols.count)).rounded(.down))]
-            for i in pix { T[i] = 7; occ[i] = 1; bOwner[i] = Int32(bi); bLev[i] = UInt8(min(255, lev)) }
+            for i in pix { T[i] = 7; occ[i] = 1; bOwner[i] = Int32(bi) }
             blds.append(Bld(kind: kind, lev: lev, pts: pts, pix: pix, bi: bi))
             let flat = kind == "tower" || kind == "shop" || kind == "shed"
             for i in pix {
@@ -405,21 +456,10 @@ extension Scene {
                 villaLights.append(SceneLight(x: Double(i % W), y: Double(i / W), window: true, on: on))
             }
         }
-        var shaded = [UInt8](repeating: 0, count: N)
+        // each building stands as a solid block up to its roof
         for bd in blds {
-            let hM = min(bd.lev, 18) * 3.3 + 1.5, ox = SV.x * hM / (4.2 * mpp) * 0.7, oy = SV.y * hM / (4.2 * mpp) * 0.7
-            let L = Num.hypot(ox, oy), steps = max(1, Int((L / 0.7).rounded(.up)))
-            let own = Set(bd.pix)
-            let edge = bd.pix.filter { !own.contains($0 - 1) || !own.contains($0 + 1) || !own.contains($0 - W) || !own.contains($0 + W) }
-            func drop(_ X0: Double, _ Y0: Double) {
-                let X = Num.round(X0), Y = Num.round(Y0)
-                if !inB(X, Y) { return }
-                let i = Int(Y) * W + Int(X)
-                if shaded[i] != 0 || bOwner[i] == Int32(bd.bi) || (bOwner[i] >= 0 && Double(bLev[i]) >= bd.lev) { return }
-                shaded[i] = 1; shadeAt(X, Y, amt * 0.9)
-            }
-            for i in edge { let x = Double(i % W), y = Double(i / W); for k in 1...steps { drop(x + ox * Double(k) / Double(steps), y + oy * Double(k) / Double(steps)) } }
-            for i in bd.pix { drop(Double(i % W) + ox, Double(i / W) + oy) }
+            let k = (min(bd.lev, 18) * 3.3 + 1.5) / (4.2 * mpp) * 0.7
+            for i in bd.pix { cast(Double(i % W), Double(i / W), 0, k, 0.9) }
         }
         // parked cars (static)
         for (x, y, c, _) in parkSpots {
@@ -440,13 +480,13 @@ extension Scene {
             let len = min(Num.round(range(34, 60) * FS), max(10, shoreAt(x0) - 8))
             let y1 = Num.round(shoreAt(x0) + 4), y0 = Num.round(shoreAt(x0) - len)
             var y = y0
-            while y < y1 { var x = x0; while x < x0 + w { shadeAt(x + SV.x * 0.5 + 1, y + SV.y * 0.5 + 2, amt); x += 1 }; y += 1 }
+            while y < y1 { var x = x0; while x < x0 + w { cast(x + 1, y + 2, 0.5, 0.5, 1); x += 1 }; y += 1 }
             y = y0
             while y < y1 { var x = x0; while x < x0 + w {
                 let c = Num.mod(y, 2) != 0 ? RGB(168, 124, 82) : RGB(150, 108, 70)
                 oset(x, y, (x == x0 || x == x0 + w - 1) ? RGB(118, 84, 54) : c); mark(x, y, 1, 1); x += 1 }; y += 1 }
             y = y0 - 6
-            while y < y0 { var x = x0 - 5; while x < x0 + w + 5 { shadeAt(x + SV.x * 0.5 + 1, y + SV.y * 0.5 + 2, amt); x += 1 }; y += 1 }
+            while y < y0 { var x = x0 - 5; while x < x0 + w + 5 { cast(x + 1, y + 2, 0.5, 0.5, 1); x += 1 }; y += 1 }
             y = y0 - 6
             while y < y0 { var x = x0 - 5; while x < x0 + w + 5 {
                 oset(x, y, (y == y0 - 6 || x == x0 - 5 || x == x0 + w + 4) ? RGB(118, 84, 54) : (Num.mod(y, 2) != 0 ? RGB(168, 124, 82) : RGB(150, 108, 70))); x += 1 }; y += 1 }
@@ -468,7 +508,7 @@ extension Scene {
             var pts: [P2] = []
             var t = 0.0
             while t <= 1 { pts.append(P2(x0 + dirX * sin(t * .pi * 0.6) * Wd * 0.22, shoreAt(x0) + 3 - t * len)); t += 1 / len }
-            for p in pts { for a in -1...1 { for b in -1...1 { shadeAt(p.x + Double(a) + SV.x * 0.5 + 1, p.y + Double(b) + SV.y * 0.5 + 1, amt) } } }
+            for p in pts { for a in -1...1 { for b in -1...1 { cast(p.x + Double(a) + 1, p.y + Double(b) + 1, 0.5, 0.5, 1) } } }
             for p in pts { for a in -1...1 { oset(p.x + Double(a), p.y, Num.mod(Num.round(p.y), 2) != 0 ? RGB(176, 132, 86) : RGB(156, 114, 72)) } }
             var side = 1.0
             var k = Int(Num.round(len * 0.25))
@@ -479,7 +519,7 @@ extension Scene {
                 side = -side
                 let ii = Int(Colour.clamp(vy, 0, Hd - 1)) * W + Int(Colour.clamp(vx, 0, Wd - 1))
                 if T[ii] != 0 { continue }
-                for y in -5...5 { for x in -6...6 { shadeAt(vx + Double(x) + SV.x * 0.6 + 1, vy + Double(y) + SV.y * 0.6 + 2, amt) } }
+                for y in -5...5 { for x in -6...6 { cast(vx + Double(x) + 1, vy + Double(y) + 2, 0.6, 0.6, 1) } }
                 var a = min(p.x, vx)
                 while a <= max(p.x, vx) { oset(a, vy, RGB(156, 114, 72)); a += 1 }
                 for y in -5...5 { for x in -6...6 { oset(vx + Double(x), vy + Double(y), (y + x) % 2 != 0 ? RGB(184, 140, 92) : RGB(168, 126, 82)) } }
@@ -502,7 +542,7 @@ extension Scene {
                 let x = Num.round(range(Wd * 0.2, Wd * 0.8)), y = Num.round(shoreAt(x) - range(14, 22))
                 let i = Int(y) * W + Int(x)
                 if !inB(x, y) || T[i] != 0 || nearRock[i] != 0 { continue }
-                for yy in 0..<6 { for xx in 0..<6 { shadeAt(x + Double(xx) + SV.x * 0.3 + 1, y + Double(yy) + SV.y * 0.3 + 1, amt) } }
+                for yy in 0..<6 { for xx in 0..<6 { cast(x + Double(xx) + 1, y + Double(yy) + 1, 0.3, 0.3, 1) } }
                 for yy in 0..<6 { for xx in 0..<6 { oset(x + Double(xx), y + Double(yy), (xx == 5 || yy == 5) ? RGB(190, 196, 200) : RGB(240, 240, 236)) } }
                 if !night { oset(x + 1, y + 1, SKIN[1]); oset(x + 3, y + 2, SKIN[3]); oset(x + 3, y + 3, CLOTH[0]) }
                 oset(x + 2, y + 6, RGB(160, 160, 160))
@@ -547,7 +587,7 @@ extension Scene {
                 }
             }
             if let l = lighthouse {
-                for k in 0..<14 { for a in -1...1 { shadeAt(l.x + SV.x * Double(k) / 3.5 + Double(a), l.y + SV.y * Double(k) / 3.5, amt) } }
+                for a in -1...1 { cast(l.x + Double(a), l.y, 0, 13 / 3.5, 1) }
                 for yy in -3...3 { for xx in -3...3 {
                     let d = xx * xx + yy * yy; if d > 10 { continue }
                     bset(l.x + Double(xx), l.y + Double(yy), d <= 2 ? RGB(196, 52, 44) : d <= 5 ? RGB(60, 60, 64) : RGB(244, 242, 236))

@@ -71,10 +71,14 @@ struct Settings {
     static var fastForward: Bool { get { d.bool(forKey: "fastForward") } set { d.set(newValue, forKey: "fastForward") } }
     /// a day's highlights: the clock races between happenings and slows to real time for each one
     static var reel: Bool { get { d.bool(forKey: "reel") } set { d.set(newValue, forKey: "reel") } }
+    /// hidden, for looking at one time of day: `defaults write app.pixelshores.wallpaper hour -float 17.2` holds
+    /// the light at that hour (relaunch to apply); `defaults delete app.pixelshores.wallpaper hour` goes back to the clock
+    static var hour: Double? { (d.object(forKey: "hour") as? NSNumber)?.doubleValue }
 
     /// What the engine needs to know (see Engine.set). The size comes from each display.
     static var engineSettings: [String: Any] {
-        ["coast": coast, "seed": seed, "weather": weather, "speed": fastForward && !reel ? 720 : 1, "reel": reel]
+        ["coast": coast, "seed": seed, "weather": weather, "speed": fastForward && !reel ? 720 : 1, "reel": reel,
+         "hour": hour.map { NSNumber(value: $0) } ?? NSNull()]
     }
 }
 

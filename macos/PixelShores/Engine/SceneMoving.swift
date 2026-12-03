@@ -500,6 +500,72 @@ extension Scene {
         var T: [UInt8], dn: [Float], flags: [UInt8], shore: [Float], breakN: [Float], cox: [Float], coy: [Float], cph: [Float]
         var over: [UInt32], canopy: [UInt32]
         var palmStart: [UInt32], palmList: [UInt32], palmInfo: [UInt32], palmAtlas: [UInt32]
+        /// the light the lamps, windows and fires throw on what's around them after dark (see lightMap)
+        var lmap: [UInt32]
+    }
+
+    /// Street lamps every so often along the roads (one side of each, the kerb nearest the sea) and the promenade.
+    func buildStreetLamps() {
+        let gap = 26 * FQ
+        var taken = Set<Int>()
+        func lamp(_ x: Double, _ y: Double) {
+            let X = Num.round(x), Y = Num.round(y)
+            guard inB(X, Y) else { return }
+            let i = Int(Y) * W + Int(X), cell = Int(Y / (gap * 0.6)) * 10_000 + Int(X / (gap * 0.6))
+            if T[i] == 0 || T[i] == 7 || over[i] != 0 || taken.contains(cell) { return }
+            taken.insert(cell); streetLamps.append(P2(X, Y))
+        }
+        for ln in lanes where ln.L > gap {
+            var d = gap * 0.5
+            while d < ln.L {
+                var k = 1
+                while k < ln.cum.count - 1 && ln.cum[k] < d { k += 1 }
+                let a = ln.pts[k - 1], b = ln.pts[k], seg = max(0.001, ln.cum[k] - ln.cum[k - 1]), f = (d - ln.cum[k - 1]) / seg
+                let ux = (b.x - a.x) / seg, uy = (b.y - a.y) / seg
+                // to the side of the lane that faces up the screen, toward the sea
+                let s: Double = -ux < 0 ? 1 : -1
+                lamp(a.x + (b.x - a.x) * f + uy * 4 * s, a.y + (b.y - a.y) * f - ux * 4 * s)
+                d += gap
+            }
+        }
+        if B["path"].truthy && site == nil && torches.isEmpty {
+            var x = gap * 0.5
+            while x < Double(W) { lamp(x, pathY - 1); x += gap * 1.2 }
+        }
+    }
+
+    /// The light thrown around by everything that's lit after dark, as each pixel's red, green and blue
+    /// (128 is full light) and, in the top byte, how much of it is firelight, which flickers.
+    func lightMap() -> [UInt32] {
+        var R = [Float](repeating: 0, count: N), G = R, B = R, F = R
+        func add(_ x0: Double, _ y0: Double, _ c: RGB, _ k: Double, _ r0: Double, fire: Bool = false) {
+            let r = r0 * FQ, ri = Int(r.rounded(.up)), cx = Int(Num.round(x0)), cy = Int(Num.round(y0))
+            for dy in -ri...ri { for dx in -ri...ri {
+                let x = cx + dx, y = cy + dy
+                if x < 0 || y < 0 || x >= W || y >= H { continue }
+                let d = (Double(dx * dx + dy * dy)).squareRoot() / r
+                if d >= 1 { continue }
+                let a = Float(k * (1 - d) * (1 - d)), i = y * W + x
+                R[i] += a * Float(c.x) / 255; G[i] += a * Float(c.y) / 255; B[i] += a * Float(c.z) / 255
+                if fire { F[i] += a }
+            } }
+        }
+        for l in villaLights where !l.window || l.on {
+            if l.string { add(l.x, l.y, RGB(255, 196, 130), 0.35, 4) }
+            else if l.window { add(l.x, l.y + 1, RGB(255, 190, 110), 0.6, 8) }
+            else { add(l.x, l.y, RGB(255, 204, 130), 0.85, 10) }
+        }
+        for p in torches + rockTorches { add(p.x, p.y - 1, RGB(255, 156, 70), 1, 11, fire: true) }
+        for p in firepits { add(p.x, p.y - 1, RGB(255, 146, 60), 1.5, 18, fire: true) }
+        if let lh = lighthouse { add(lh.x, lh.y, RGB(255, 240, 200), 1.1, 14) }
+        for p in streetLamps { add(p.x, p.y, RGB(255, 210, 150), 0.75, 14) }
+        var m = [UInt32](repeating: 0, count: N)
+        for i in 0..<N where R[i] > 0.004 || G[i] > 0.004 || B[i] > 0.004 {
+            func ch(_ v: Float) -> UInt32 { UInt32(min(255, (v * 128).rounded())) }
+            let f = UInt32(min(255, (F[i] / max(0.001, max(R[i], G[i])) * 255).rounded()))
+            m[i] = f << 24 | ch(B[i]) << 16 | ch(G[i]) << 8 | ch(R[i])
+        }
+        return m
     }
 
     static let GPU_PALMS = 65536
@@ -545,6 +611,6 @@ extension Scene {
             if bw > 0 && bh > 0 { for y in y0..<(y0 + bh) { for x in x0..<(x0 + bw) { list[Int(fill[y * W + x])] = UInt32(p); fill[y * W + x] += 1 } } }
         }
         return GPUStatic(T: T, dn: dn, flags: flags, shore: shore, breakN: breakN, cox: cox, coy: coy, cph: cph, over: over, canopy: canopy,
-                         palmStart: counts, palmList: list, palmInfo: info, palmAtlas: atlas)
+                         palmStart: counts, palmList: list, palmInfo: info, palmAtlas: atlas, lmap: lightMap())
     }
 }
