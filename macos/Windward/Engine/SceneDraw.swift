@@ -63,9 +63,21 @@ enum GU: Int, CaseIterable {
     static var names: [String] { allCases.map { "\($0)" } }
 }
 
-let BIRDC: [String: (RGB, RGB)] = ["pelican": (RGB(120, 100, 80), RGB(60, 50, 40)), "puffin": (RGB(30, 30, 34), RGB(240, 120, 40)),
-    "macaw": (RGB(222, 46, 40), RGB(40, 92, 210)), "cormorant": (RGB(38, 38, 42), RGB(20, 20, 24)), "frigate": (RGB(30, 30, 36), RGB(16, 16, 20)),
-    "tern": (RGB(252, 252, 250), RGB(40, 40, 44))]
+/// each kind of bird's colours, by BirdPart: body, head, bill, wing, wingtip, tail
+func birdLook(_ kind: String) -> [RGB] {
+    switch kind {
+    // ʻiwa: black all over, a pale grey hooked bill
+    case "frigate": return [RGB(42, 40, 46), RGB(32, 30, 36), RGB(150, 150, 160), RGB(30, 30, 36), RGB(16, 16, 20), RGB(20, 20, 24)]
+    // manu-o-Kū: pure white, the wings faintly grey toward the tips, a black bill
+    case "tern": return [RGB(252, 252, 250), RGB(250, 250, 248), RGB(30, 30, 38), RGB(234, 238, 242), RGB(200, 208, 218), RGB(242, 244, 246)]
+    case "pelican": return [RGB(150, 128, 104), RGB(236, 232, 220), RGB(226, 190, 110), RGB(120, 100, 80), RGB(56, 46, 38), RGB(110, 92, 74)]
+    case "puffin": return [RGB(30, 30, 34), RGB(30, 30, 34), RGB(240, 120, 40), RGB(30, 30, 34), RGB(20, 20, 24), RGB(26, 26, 30)]
+    case "macaw": return [RGB(222, 46, 40), RGB(222, 46, 40), RGB(230, 226, 214), RGB(222, 46, 40), RGB(40, 92, 210), RGB(40, 92, 210)]
+    case "cormorant": return [RGB(38, 38, 42), RGB(34, 34, 38), RGB(214, 160, 70), RGB(38, 38, 42), RGB(20, 20, 24), RGB(26, 26, 30)]
+    // a gull: white body, grey back, black wingtips, a yellow bill
+    default: return [RGB(248, 248, 246), RGB(250, 250, 248), RGB(236, 196, 60), RGB(196, 202, 210), RGB(40, 40, 46), RGB(240, 240, 240)]
+    }
+}
 let BOATLEN: [String: Double] = ["sailboat": 18, "yacht": 30, "catamaran": 32, "canoe": 28, "longtail": 24, "panga": 16, "caique": 14, "dhoni": 26,
     "rowboat": 9, "kayak": 9, "sup": 12, "jetski": 6, "rib": 8, "trawler": 22, "seaplane": 20, "seaplaneDock": 20, "ship": 60, "zodiac": 8,
     "windsurf": 8, "kitesurf": 5]
@@ -972,19 +984,32 @@ extension Scene {
             for j in 2..<6 { plot(kx + sin(t * 4 + Double(j)) * 1, ky + Double(j), j % 2 != 0 ? k.c[0] : k.c[1]) }
             plot(kx + SVd.x * 6, ky + SVd.y * 6 + 10, SHADOW, 0.25)
         }
-        for bd in birds {
-            var x: Double, y: Double
-            if bd.circle { x = bd.x0 + cos(t * 0.4 + bd.ph) * bd.r; y = bd.y0 + sin(t * 0.4 + bd.ph) * bd.r * 0.6 }
-            else { x = wrapX(bd.x0 + bd.vx * t); y = bd.y0 + sin(t * 0.5 + bd.ph) * 4 + bd.vy * t * 0.05 }
-            if y < 0 || y >= Hd { continue }
-            let flap = Num.mod((t * (bd.kind == "pelican" ? 3 : 6) + bd.ph).rounded(.down), 2)
-            let BC = BIRDC[bd.kind], c = BC?.0 ?? (night ? RGB(200, 200, 210) : RGB(250, 250, 250)), tip = BC?.1 ?? RGB(70, 70, 76)
-            plot(x + SVd.x * 3 + 8, y + SVd.y * 3 + 12, SHADOW, 0.22)
-            plot(x, y, c); plot(x - 1, y - flap, c); plot(x + 1, y - flap, c); plot(x - 2, y - flap * 0 + (flap != 0 ? -1 : 1) * 0, tip); plot(x + 2, y, tip)
-            if bd.kind == "pelican" { plot(x - 3, y, tip); plot(x + 3, y, tip); plot(x, y - 1, RGB(230, 200, 120)) }
-            if bd.kind == "frigate" {
-                plot(x - 3, y - 1, c); plot(x + 3, y - 1, c); plot(x - 4, y, tip); plot(x + 4, y, tip); plot(x, y + 1, tip); plot(x - 1, y + 2, tip); plot(x + 1, y + 2, tip)
+        // seabirds: the ʻiwa soar, turning slow circles and only now and then beating their wings; terns flap
+        // steadily. Each faces the way it's going, and its shadow falls on the sand or the sea below. At night they roost.
+        for bd in birds where !night {
+            var x: Double, y: Double, vx: Double, vy: Double, bank = 0.0
+            if bd.circle {
+                let a = t * 0.4 + bd.ph
+                x = bd.x0 + cos(a) * bd.r; y = bd.y0 + sin(a) * bd.r * 0.6
+                vx = -sin(a) * bd.r; vy = cos(a) * bd.r * 0.6; bank = 0.5
+            } else {
+                x = wrapX(bd.x0 + bd.vx * t); y = bd.y0 + sin(t * 0.5 + bd.ph) * 4 + bd.vy * t * 0.05
+                vx = bd.vx; vy = cos(t * 0.5 + bd.ph) * 2 + bd.vy * 0.05
             }
+            if y < -10 || y >= Hd + 10 { continue }
+            let shape = BirdShape.of(bd.kind)
+            var flap = 1.0
+            switch bd.kind {
+            case "frigate", "pelican": flap = sin(t * 0.23 + bd.ph * 3) > 0.7 ? 1 : 0   // a few slow beats, then a long glide
+            case "tern": flap = 1
+            default: flap = sin(t * 0.31 + bd.ph * 2) > 0.45 ? 0 : 1
+            }
+            let px = birdLooks.pixels(bd.kind, heading: atan2(vy, vx), beat: t * shape.beat + bd.ph, flap: flap,
+                                      bank: bank, fan: bd.circle ? 1 : 0.3)
+            let cx = Num.round(x), cy = Num.round(y), sx = Num.round(x + SVd.x * 3 + 8), sy = Num.round(y + SVd.y * 3 + 12)
+            for (dx, dy, _) in px { plot(sx + Double(dx), sy + Double(dy), SHADOW, 0.16) }
+            let look = birdLook(bd.kind)
+            for (dx, dy, part) in px { plot(cx + Double(dx), cy + Double(dy), look[part.rawValue]) }
         }
 
         hp?.drawAir(t, pens)
