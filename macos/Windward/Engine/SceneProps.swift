@@ -90,9 +90,24 @@ extension Scene {
                 }
             }
         }
+        // How many of the things people bring the beach gets: as many as it's known for, but never so many that
+        // their places take more than a share of the sand (people are drawn bigger than life, so a beach with
+        // little sand fills up long before it has a real crowd; this leaves room to walk between them, and for
+        // what the day brings, a sandcastle or a game of catch). Each kind is cut back alike.
+        var wanted: [String: Int] = [:], demand = 0.0, sandFree = 0.0
+        // (each kind's place on the sand, in pixels: a tent's on the sand three times in five)
+        let places: [(String, Double)] = [("umbrellas", 195), ("towels", 55), ("loungers", 64), ("chairs", 110), ("surfboards", 99), ("tents", 94)]
+        for (key, area) in places {
+            let n = cnt(Pr[key].num ?? 0)
+            wanted[key] = n; demand += Double(n) * area
+        }
+        for i in 0..<(W * H) where T[i] == 1 && occ[i] == 0 { sandFree += 1 }
+        let fit = demand > 0 ? min(1, Scene.SAND_SHARE * sandFree / demand) : 1
+        func fitted(_ key: String) -> Int { Int((Double(wanted[key] ?? 0) * fit).rounded()) }
+
         // umbrellas (random colourful), each brought by the people of the towel beside it: their place on the
         // sand is kept for them, and the umbrella goes up when they come (see Outing)
-        for _ in 0..<cnt(Pr["umbrellas"].num ?? 0) {
+        for _ in 0..<fitted("umbrellas") {
             let r = Num.round(range(5, 7))
             // (the umbrella and the towel half under it, kept clear together: an umbrella is always somebody's)
             guard let spot = placeOnSand(r * 2 + 3, max(r * 2 + 1, r + 9), 8, 2) else { continue }
@@ -140,28 +155,21 @@ extension Scene {
                 }
             }
         }
-        for _ in 0..<cnt(Pr["towels"].num ?? 0) { if let s = placeOnSand(5, 11, 7, 1) { towel(s.x, s.y, pick(FABRIC)) } }
-        for _ in 0..<cnt(Pr["loungers"].num ?? 0) {
+        for _ in 0..<fitted("towels") { if let s = placeOnSand(5, 11, 7, 1) { towel(s.x, s.y, pick(FABRIC)) } }
+        for _ in 0..<fitted("loungers") {
             if let s = placeOnSand(8, 8, 8, 2) { let c = pick(CLOTH); lounger(s.x, s.y, c); lounger(s.x + 4, s.y, c) }
         }
         // beach chairs, each brought by the people of the towel beside it, and unfolded once it's out
-        for _ in 0..<cnt(Pr["chairs"].num ?? 0) {
+        for _ in 0..<fitted("chairs") {
             guard let s = placeOnSand(10, 11, 8, 1) else { continue }
             let fab = pick(FABRIC)
             towel(s.x, s.y, pick(FABRIC))
             towelsLive[towelsLive.count - 1].chair = Chair(x: s.x + 6, y: s.y + 2, fab: fab)
         }
-        for _ in 0..<cnt(Pr["castles"].num ?? 0) {
-            guard let s = placeOnSand(7, 7, 4, 6) else { continue }
-            let cx = s.x + 3.5, cy = s.y + 3.5
-            for y in -4..<4 { for x in -4..<4 {
-                let d = Num.hypot(Double(x) + 0.5, Double(y) + 0.5)
-                if d > 2.6 && d <= 3.6 { bset(cx + Double(x), cy + Double(y), colWet) }
-                else if d < 1.8 { bset(cx + Double(x), cy + Double(y), abs(x) + abs(y) < 1 ? colSandLight : colSandDark) }
-            } }
-        }
+        // (sandcastles aren't put down here: a child builds each one, and a wave knocks it down; the beach's
+        // "castles" are those already standing when the day's picked up, see Happenings.standingCastles)
         // surfboards, each brought by the people of the towel beside it, and laid down once it's out
-        for _ in 0..<cnt(Pr["surfboards"].num ?? 0) {
+        for _ in 0..<fitted("surfboards") {
             guard let s = placeOnSand(9, 11, 8, 2) else { continue }
             towel(s.x, s.y, pick(FABRIC))
             towelsLive[towelsLive.count - 1].board = Board(x: s.x + 6, y: s.y + 1, c: pick(CLOTH))
@@ -283,7 +291,7 @@ extension Scene {
             }
         }
         // pop-up canopy tents: families camped out for the day, on the sand or the park lawn
-        for _ in 0..<cnt(Pr["tents"].num ?? 0) {
+        for _ in 0..<fitted("tents") {
             // the tent, and the family and their cooler round it, clear of everything else
             var spot: P2? = R() < 0.6 ? placeOnSand(13, 12, 12, 2).map { P2($0.x + 2, $0.y) } : nil
             if spot == nil && site != nil {

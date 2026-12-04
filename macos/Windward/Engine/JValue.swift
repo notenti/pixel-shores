@@ -135,6 +135,8 @@ enum EngineData {
     nonisolated(unsafe) private static var siteData: JValue?
     /// The folder holding coasts.json and sites.json (the app's Resources/Data unless set).
     nonisolated(unsafe) static var directory: URL?
+    /// for a look at a beach shown closer or further off than it is (tools/sizes): the share of the site across the view
+    nonisolated(unsafe) static var zoomOverride: Double?
 
     private static func load(_ name: String) -> JValue {
         let dir = directory ?? Bundle.main.resourceURL!.appendingPathComponent("Data")

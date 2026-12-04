@@ -126,6 +126,8 @@ final class Happenings {
     var pitch: [Int: Double] = [:]
     var nextVisit = 0.0, nextVisitTry = 0.0, visitNoWay: [Visit: Int] = [:], visitBlocked: [Visit: Double] = [:]
     private var notBefore: [String: Double] = [:]
+    /// whether the castles standing at the start have been put out (see standingCastles)
+    private var castlesSet = false
     /// for a look at one: start this kind at the next look, whatever the moment
     static var force: String? = nil
     /// a day's highlights (see Engine): one happening after another, each kind in turn, the long waits in them shorter
@@ -136,9 +138,9 @@ final class Happenings {
     private var shown: [String: Double] = [:]
     private var reelNext = -1.0
     /// is anything happening? (people coming and going all day long don't count)
-    var busy: Bool { outings.contains { !$0.flow } }
+    var busy: Bool { outings.contains { !$0.flow && !$0.lingering } }
     /// what's happening (for the overlay)
-    var showing: String { outings.filter { !$0.flow }.map { $0.kind }.joined(separator: ", ") }
+    var showing: String { outings.filter { !$0.flow && !$0.lingering }.map { $0.kind }.joined(separator: ", ") }
     /// for a look at what's happening: told of each happening as it starts, parks, sets out and ends
     static var trace: ((String) -> Void)? = nil
 
@@ -174,6 +176,7 @@ final class Happenings {
         // a new day: whatever was left out overnight has gone
         if live.hour < 4 && outings.isEmpty && (!parked.isEmpty || mode.contains { $0 != 0 }) { reset() }
         tidy()
+        if !castlesSet { standingCastles() }
         outings = outings.filter { o in
             o.stepped = true
             o.age += dt
@@ -247,7 +250,8 @@ final class Happenings {
                 if now.t < until && (mode[k] == 1) == (tw[k].vis <= c) { continue }
                 earlyUntil[k] = nil
             }
-            if mode[k] == 1 && tw[k].vis <= c { ins.append(k) } else if mode[k] >= 2 && tw[k].vis > c { outs.append(k) }
+            // (a family whose child is down by the water building a castle waits for them to come back)
+            if mode[k] == 1 && tw[k].vis <= c { ins.append(k) } else if mode[k] >= 2 && tw[k].vis > c && !childOut(k) { outs.append(k) }
         }
         ins.sort { tw[$0].vis < tw[$1].vis }
         outs.sort { tw[$0].vis > tw[$1].vis }
@@ -285,7 +289,9 @@ final class Happenings {
             return
         }
         o.flow = true
-        if let other = outings.first(where: { $0 !== o && meets(o, $0) }) {
+        // (and nobody sets off along a way that someone going the other way, in or out, is still on: meeting
+        // them head on is what gets people stuck)
+        if let other = outings.first(where: { $0 !== o && (meets(o, $0) || headOnWays(o, $0)) }) {
             Happenings.trace?(String(format: "%6.1f   (towel %d %@ waits for %@ %@, %.0f s in)", now.t, k, arriving ? "in" : "out", other.kind, other.describe, other.since))
             blockedUntil[k] = now.t + range(15, 30)
             o.cancel(); return
@@ -305,6 +311,23 @@ final class Happenings {
     private func popOut(_ k: Int, _ why: String) {
         mode[k] = 1; wasOut[k] = false; noteSpot("towel \(k) out", why)
         if let p = unpark(k) { held.remove(p.agent) }
+    }
+
+    /// is a child of towel k's family down by the water with a castle (on their way, building, or coming back)?
+    func childOut(_ k: Int) -> Bool { outings.contains { ($0 as? Sandcastle).map { $0.towel == k && $0.childOut } ?? false } }
+
+    /// The first time round in the day: the castles the beach has standing already (built earlier, by children
+    /// long since gone back), as many as it's known for.
+    private func standingCastles() {
+        castlesSet = true
+        guard daytime, now.crowd > 0.3, let v = s.B["props"]["castles"].num, v > 0 else { return }
+        let x = v * s.wf * max(1, Double(s.H) / 300)
+        let n = x < 1 ? (R() < x ? 1 : 0) : Int(Num.round(x))
+        for _ in 0..<n {
+            guard let c = Sandcastle.standing(self) else { break }
+            c.kind = "castle"; c.begin(); outings.append(c)
+            Happenings.trace?(String(format: "%6.1f castle standing ", now.t) + c.describe)
+        }
     }
 
     /// towels the happenings set out or took away go back to the crowd's say once the crowd agrees with them
@@ -335,7 +358,7 @@ final class Happenings {
         // to begin with, each kind is some way into its wait, so they don't all come at once
         if notBefore.isEmpty { for k in kinds { notBefore[k.name] = now.t + R() * k.gap.0 } }
         if let f = Happenings.force { Happenings.force = nil; start(f); return }
-        if outings.filter({ !$0.flow }).count >= 3 { return }
+        if outings.filter({ !$0.flow && !$0.lingering }).count >= 3 { return }
         let bigOn = outings.contains { $0.big }
         let options = kinds.filter { ready($0.name) && !(bigOn && $0.big) }.map { ($0.name, $0.weight(self)) }.filter { $0.1 > 0 }
         let tot = options.reduce(0) { $0 + $1.1 }
@@ -382,6 +405,13 @@ final class Happenings {
 
     /// would a happening's ways come close to any other's?
     func clashes(_ a: Happening) -> Bool { outings.contains { $0 !== a && meets(a, $0) } }
+    /// Are two parties of beachgoers going opposite ways (one coming, one going home) along ways that come close?
+    func headOnWays(_ a: Happening, _ b: Happening) -> Bool {
+        guard let A = a as? Outing, let B = b as? Outing, A.arriving != B.arriving else { return false }
+        let pa = A.walkWay, pb = B.walkWay
+        for p in pa { for q in pb where abs(p.x - q.x) < 4 && abs(p.y - q.y) < 4 { return true } }
+        return false
+    }
     /// Do two happenings' ways come close anywhere? (Two lots of people coming or going may walk the same
     /// ways, keeping out of each other's way as they go (see `busy`): only where either stops for a while, at a
     /// towel or a car, must the other's way keep clear.)
@@ -1109,6 +1139,9 @@ class Happening {
     unowned let h: Happenings
     /// something to look at: nothing else big happens at the same time
     var big: Bool { false }
+    /// it's there, but nothing's going on with it (a sandcastle standing): it doesn't count as something
+    /// happening, for the director or the highlights
+    var lingering: Bool { false }
     var since = 0.0
     /// who's in it, and the ways they're walking
     var party: [Beachgoer] = []
@@ -1328,6 +1361,14 @@ final class Outing: Happening {
         if spotIndex >= 0 { let sp = h.spots[spotIndex]; for k in -4...4 { out.append(sp.c + sp.u * Double(k)) } }
         // (and their places in the sea, where they swim out to, or in from)
         for pl in seaWays.values { out.append(pathAt(pl, pl.L).p); out.append(pathAt(pl, 0).p) }
+        return out
+    }
+    /// the way they walk between the towel and their car (or the edge of the scene), every couple of pixels,
+    /// while they've still that walk ahead of them
+    var walkWay: [P2] {
+        guard let way, arriving ? [.waitCar, .drive, .walk].contains(phase) : ![.getIn, .driveOut, .done].contains(phase) else { return [] }
+        var out: [P2] = [], s = 0.0
+        while s < way.L { out.append(pathAt(way, s).p); s += 2 }
         return out
     }
     override func footprint() -> [P2] {

@@ -139,6 +139,11 @@ final class Surge: Happening {
     override var describe: String { String(format: "at (%.0f, %.0f), %.0f wide", (x0 + x1) / 2, h.s.shoreAt((x0 + x1) / 2), x1 - x0) }
     override func step(_ n: Happenings.Now) -> Bool { since += n.dt; return since < Surge.RISE + Surge.HOLD + Surge.FALL + Surge.DRY }
 
+    /// Is its water running up over p just now (as far up as it gets, while it's at its height)?
+    func over(_ p: P2) -> Bool {
+        guard p.x >= x0 && p.x <= x1, since > Surge.RISE * 0.6, since < Surge.RISE + Surge.HOLD + Surge.FALL * 0.3 else { return false }
+        return h.s.shoreAt(p.x) + reachAt(p.x) * extent >= p.y - 1
+    }
     /// how far past the shore it gets at x (a rounded tongue, a little ragged)
     private func reachAt(_ x: Double) -> Double {
         let u = Colour.clamp((x - x0) / (x1 - x0), 0, 1)
@@ -626,6 +631,10 @@ final class Canoe: Happening {
 
 // MARK: - a sandcastle
 
+/// A child from one of the towels comes down to the damp sand with a bucket, builds a castle bit by bit and
+/// goes back to their family. The castle stands, whether or not they're still about, till the sea knocks it
+/// down: a bigger wave running up over it, the tide coming up to it, or, by the end of an hour or so, a wave
+/// that does. A wave that comes while it's being built knocks it down there and then, and the child goes back.
 final class Sandcastle: Happening {
     let c: P2, buildFor: Double, standFor: Double, towel: Int
     let comeWay: PathLine, goWay: PathLine
@@ -635,26 +644,55 @@ final class Sandcastle: Happening {
     private var stage = 0
     private let bucket: RGB
 
+    /// the child's still about it (on their way down, building, or going back): their family doesn't go home yet
+    var childOut: Bool { phase == .come || phase == .build || phase == .go || !legs.isEmpty && legs.contains { $0.s < $0.pl.L } }
+    /// standing there, nobody about it: not something happening
+    override var lingering: Bool { phase == .stand }
+
     init(_ h: Happenings, _ c: P2, _ come: PathLine, _ go: PathLine, _ towel: Int) {
         self.c = c; comeWay = come; goWay = go; self.towel = towel
-        buildFor = h.span(h.range(240, 480)); standFor = h.span(h.range(240, 600))
+        buildFor = h.span(h.range(240, 480)); standFor = h.span(h.range(2400, 4200))
         bucket = [RGB(214, 58, 48), RGB(47, 134, 200), RGB(242, 200, 64), RGB(63, 163, 122)][Int((h.R() * 4).rounded(.down))]
         super.init(h)
         party = [Happening.look([h.R(), h.R(), h.R()])]
     }
+    /// One built earlier, standing already (as the day's picked up): nobody about it, and some of its hour gone.
+    static func standing(_ h: Happenings) -> Sandcastle? {
+        guard let made = make(h, standing: true) as? Sandcastle else { return nil }
+        made.phase = .stand; made.since = h.range(0, made.standFor * 0.6)
+        return made
+    }
     /// a patch of damp sand just up from the water, off the walkers' ways, with a child's towel not far off
-    static func make(_ h: Happenings) -> Happening? {
+    static func make(_ h: Happenings) -> Happening? { make(h, standing: false) }
+    private static func make(_ h: Happenings, standing: Bool) -> Happening? {
         let s = h.s, W = Double(s.W), crowd = h.now.crowd
         var tries = 0
         for xi in Array(stride(from: Int(W * 0.06), to: Int(W * 0.94), by: 2)).shuffledBy(h) {
             // (from the water's edge furthest up the sand across its width: the shore is ragged)
-            let x = Double(xi), sy = h.shoreMax(x - 9, x + 5), y = sy + Num.round(h.range(4, 20))
-            // the castle (and a pixel round it), and where the child kneels beside it
-            guard h.clearBox(x - 5, y - 4, 11, 7, kinds: [1], walkers: false), h.clearBox(x - 9, y - 2, 4, 4, kinds: [1], walkers: false),
-                  let foot = h.footing(Box(x0: x - 9, y0: y - 4, x1: x + 5, y1: y + 2)) else { continue }
+            let x = Double(xi), sy = h.shoreMax(x - 9, x + 5)
+            // the castle (and a pixel round it), and where the child kneels beside it, some way up from the water:
+            // where nobody's way crosses it if there's such a place, else where the walkers' ways can bend round it
+            // (and above where the swash runs up to just now: the tide may come up to it later, but not straight away)
+            var spot: (y: Double, foot: Footing)? = nil
+            let lowest = Int((3.3 + 2.2 * max(0, h.now.tide) + 3).rounded(.up))
+            for dy in Array(stride(from: lowest, through: 34, by: 2)).shuffledBy(h) {
+                let y = sy + Double(dy)
+                let A = h.clearBox(x - 5, y - 4, 11, 7, kinds: [1], walkers: false), B = h.clearBox(x - 9, y - 2, 4, 4, kinds: [1], walkers: false)
+                let F = A && B ? h.footing(Box(x0: x - 9, y0: y - 4, x1: x + 5, y1: y + 2)) : nil
+                if let F { spot = (y, F); break }
+            }
+            guard let (y, foot) = spot else { continue }
             tries += 1
             if tries > 8 { break }
             let kneel = P2(x - 7, y)
+            // (one that's stood a while: up out of the swash, or the next wave would have had it)
+            if standing {
+                guard h.s.shoreAt(x) + h.swash(x) < y - 3, h.putDown(foot) else { continue }
+                let still = PathLine(pts: [kneel], cum: [0], L: 0)
+                let made = Sandcastle(h, P2(x, y), still, still, -1)
+                made.foot = foot
+                return made
+            }
             // home: the nearest towel that's out, or else off the edge of the scene
             var best: (Int, Double)? = nil
             for (k, tw) in s.towelsLive.enumerated() where (h.mode[k] >= 2 || (h.mode[k] == 0 && tw.vis <= crowd)) && !h.claimed.contains(k) {
@@ -678,7 +716,12 @@ final class Sandcastle: Happening {
     /// passing must keep clear of all of it)
     override func footprint() -> [P2] { along([comeWay]) + (foot?.cells ?? [c, c + P2(-7, 0)]) }
     override func begin() {
-        legs = [Leg(who: 0, pl: comeWay, s: -0.01, v: h.range(2.6, 3.2), hideBefore: true)]
+        if phase == .come { legs = [Leg(who: 0, pl: comeWay, s: -0.01, v: h.range(2.6, 3.2), hideBefore: true)] }
+    }
+
+    /// the sea up over it: a bigger wave running up the sand, or the swash with the tide in
+    private var seaHere: Bool {
+        h.s.shoreAt(c.x) + h.swash(c.x) >= c.y - 2 || h.outings.contains { ($0 as? Surge)?.over(c) ?? false }
     }
 
     override func step(_ n: Happenings.Now) -> Bool {
@@ -691,12 +734,22 @@ final class Sandcastle: Happening {
             if moveLegs(n) { phase = .build; since = 0 }
         case .build:
             stage = min(5, 1 + Int(since / buildFor * 5))
-            if since > buildFor { legs = [Leg(who: 0, pl: goWay, s: 0, v: h.range(2.6, 3.2), hideAfter: true)]; phase = .go; since = 0 }
+            let washed = seaHere
+            if since > buildFor || washed { legs = [Leg(who: 0, pl: goWay, s: 0, v: h.range(2.6, 3.2), hideAfter: true)]; phase = washed ? .wash : .go; since = 0 }
+            if washed { Happenings.trace?(String(format: "%6.1f   (the sea took the castle %@ while it was being built)", h.now.t, describe)) }
         case .go: if moveLegs(n) { phase = .stand; since = 0 }
-        case .stand: if since > standFor { phase = .wash; since = 0 }
-        case .wash: if since > 6 { phase = .lump; since = 0 }
+        case .stand:
+            if seaHere || since > standFor {
+                Happenings.trace?(String(format: "%6.1f   (the sea took the castle %@ after %.0f s)", h.now.t, describe, since))
+                phase = .wash; since = 0
+            }
+        case .wash:
+            // (a child who was building it goes back meanwhile)
+            if !legs.isEmpty && moveLegs(n) { legs = [] }
+            if since > 6 { phase = .lump; since = 0 }
         case .lump:
-            if since > 60 { if !h.pickUp(foot) { return true }; phase = .done; return false }
+            if !legs.isEmpty && moveLegs(n) { legs = [] }
+            if since > 60 && legs.isEmpty { if !h.pickUp(foot) { return true }; phase = .done; return false }
         case .done: return false
         }
         return true
@@ -705,6 +758,7 @@ final class Sandcastle: Happening {
     override func figures() -> [Figure] {
         switch phase {
         case .come, .go: return legFigures(carry: { _ in self.bucket }, small: { _ in true })
+        case .wash, .lump: return legs.isEmpty ? [] : legFigures(carry: { _ in self.bucket }, small: { _ in true })
         case .build:
             // kneeling, digging: bobbing over the sand
             let bob = Num.mod((h.now.t * 2.5).rounded(.down), 2) != 0 ? 0.0 : 1.0
