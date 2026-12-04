@@ -37,3 +37,5 @@ for id in "${PLACES[@]}"; do
   rm -rf "$dir"
   cp "macos/Previews/$id.png" site/previews/
 done
+# a new render: tell the page, so browsers holding the last clips fetch these
+sed -i '' "s/^const WORLDS_V=\".*\";/const WORLDS_V=\"$(date +%Y%m%d-%H%M%S)\";/" site/index.html

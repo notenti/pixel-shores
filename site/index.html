@@ -588,6 +588,8 @@ const wtmp=document.createElement("canvas"), wtctx=wtmp.getContext("2d");
 const fadeCv=document.createElement("canvas");fadeCv.width=640;fadeCv.height=400;const fadeCtx=fadeCv.getContext("2d");
 let fadeFrom=0;const FADE_MS=900;
 let current=-1, ready=false, wMosaic=1, gen=0;
+// which render of the loops this is (tools/site/build.sh sets it), so a browser that kept the last one asks again
+const WORLDS_V="20261204-1";
 
 function openPlace(idx, fromHash){
   const p=PLACES[idx];current=idx;card.classList.remove("on");
@@ -628,7 +630,7 @@ function load(id,myGen){
   // a stand-in while the loop loads: the beach's preview
   const pre=new Image();pre.src=`previews/${id}.png`;pre.onload=()=>{if(myGen===gen&&!ready)drawCover(pre)};
   vid.onloadeddata=()=>{if(myGen!==gen)return;ready=true;if(!reduce)vid.play().catch(()=>{})};
-  vid.src=`worlds/${id}.mp4`;vid.load();
+  vid.src=`worlds/${id}.mp4?v=${WORLDS_V}`;vid.load();
 }
 // round again: from the clip's last frame back to its first, faded across so nobody jumps
 vid.addEventListener("ended",()=>{if(current<0)return;fadeCtx.drawImage(wcv,0,0);fadeFrom=performance.now();vid.currentTime=0;vid.play().catch(()=>{})});
