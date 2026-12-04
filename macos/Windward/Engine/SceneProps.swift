@@ -141,7 +141,9 @@ extension Scene {
             }
         }
         for _ in 0..<cnt(Pr["towels"].num ?? 0) { if let s = placeOnSand(5, 11, 7, 1) { towel(s.x, s.y, pick(FABRIC)) } }
-        for _ in 0..<cnt(Pr["loungers"].num ?? 0) { if let s = placeOnSand(8, 8, 8, 2) { let c = pick(CLOTH); lounger(s.x, s.y, c); lounger(s.x + 4, s.y, c) } }
+        for _ in 0..<cnt(Pr["loungers"].num ?? 0) {
+            if let s = placeOnSand(8, 8, 8, 2) { let c = pick(CLOTH); lounger(s.x, s.y, c); lounger(s.x + 4, s.y, c) }
+        }
         // beach chairs, each brought by the people of the towel beside it, and unfolded once it's out
         for _ in 0..<cnt(Pr["chairs"].num ?? 0) {
             guard let s = placeOnSand(10, 11, 8, 1) else { continue }
@@ -158,13 +160,11 @@ extension Scene {
                 else if d < 1.8 { bset(cx + Double(x), cy + Double(y), abs(x) + abs(y) < 1 ? colSandLight : colSandDark) }
             } }
         }
+        // surfboards, each brought by the people of the towel beside it, and laid down once it's out
         for _ in 0..<cnt(Pr["surfboards"].num ?? 0) {
-            guard let s = placeOnSand(3, 9, 8, 2) else { continue }
-            let c = pick(CLOTH)
-            for yy in 0..<9 { for xx in 0..<3 {
-                if (yy == 0 || yy == 8) && xx != 1 { continue }
-                bset(s.x + Double(xx), s.y + Double(yy), xx == 1 && yy > 1 && yy < 7 ? Colour.mix(c, WHITE, 0.4) : c)
-            } }
+            guard let s = placeOnSand(9, 11, 8, 2) else { continue }
+            towel(s.x, s.y, pick(FABRIC))
+            towelsLive[towelsLive.count - 1].board = Board(x: s.x + 6, y: s.y + 1, c: pick(CLOTH))
         }
         for _ in 0..<cnt(Pr["hammocks"].num ?? 0) {
             guard let s = placeOnSand(10, 4, 12, 1) else { continue }
@@ -293,15 +293,12 @@ extension Scene {
                 }
             }
             guard let s = spot else { continue }
+            // (the tent itself goes up when the family comes, and down when they go: see Happenings.pitch)
             let c = pick([RGB(46, 110, 190), RGB(230, 232, 228), RGB(56, 140, 90), RGB(214, 70, 60), RGB(240, 190, 60), RGB(40, 60, 110)])
-            shadowRect(s.x, s.y, 8, 8, 1.3)
-            for yy in 0..<8 { for xx in 0..<8 {
-                bset(s.x + Double(xx), s.y + Double(yy), (xx == yy || xx == 7 - yy) ? Colour.mix(c, WHITE, 0.28) : (xx == 0 || yy == 0) ? Colour.mix(c, WHITE, 0.12) : (xx == 7 || yy == 7) ? Colour.mix(c, BLACK, 0.25) : c)
-            } }
             var ppl: [(RGB, RGB, RGB, Double)] = []
             for _ in 0..<3 { let a = pick(SKIN), b = pick(CLOTH), c2 = pick(HAIR), d = R(); ppl.append((a, b, c2, d)) }
             let cooler = pick([RGB(230, 230, 226), RGB(60, 110, 190), RGB(214, 60, 50)])
-            camps.append(Camp(x: s.x, y: s.y, ppl: ppl, cooler: cooler))
+            camps.append(Camp(x: s.x, y: s.y, ppl: ppl, cooler: cooler, c: c))
         }
         // food trucks parked by the road, with a queue and picnic tables
         if site != nil {

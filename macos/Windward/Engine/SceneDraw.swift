@@ -158,8 +158,8 @@ extension Scene {
                 let sk = SKIN[Int((tw.r[1] * Double(SKIN.count)).rounded(.down))], suit = CLOTH[Int((tw.r[2] * Double(CLOTH.count)).rounded(.down))]
                 stamp(Scene.LYING, tw.x, tw.y + 1, ["H": HAIR[Int((tw.r[3] * Double(HAIR.count)).rounded(.down))], "K": sk, "U": tw.r[3] < 0.5 ? suit : sk, "B": suit], set)
             }
-            // the umbrella and chair they brought, up (unless their people are putting them up or taking them down)
-            if (tw.umb != nil || tw.chair != nil) && !(hp?.gearBusy.contains(k) ?? false) {
+            // the umbrella, chair or surfboard they brought, up (unless their people are putting them up or taking them down)
+            if (tw.umb != nil || tw.chair != nil || tw.board != nil) && !(hp?.gearBusy.contains(k) ?? false) {
                 func into(_ l: SpriteLayer) -> (Double, Double, RGB, Double) -> Void {
                     { x, y, c, a in let X = Num.round(x), Y = Num.round(y); if X >= 0 && Y >= 0 && X < Wd && Y < Hd { l.put(Int(Y) * self.W + Int(X), c, a) } }
                 }
@@ -839,6 +839,12 @@ extension Scene {
         }
         // (those who come to the tents, the trucks and the turtles walk there: see SceneVisitors)
         for (ci, cp) in camps.enumerated() {
+            // the tent, as far up as it is (it goes up when the family comes and down when they go)
+            let up = hp?.tentUp(ci) ?? (visible(0.3) ? 1 : 0)
+            if up > 0 {
+                own("tent", 0)
+                Scene.tent(cp.x, cp.y, cp.c, up, P2(SVd.x, SVd.y), AMT) { x, y, c, a in plot(x, y, c, a) }
+            }
             own("campers", 0)
             for (k, p) in cp.ppl.enumerated() where hp?.visitShown(Visit(kind: 0, i: ci, k: k)) ?? visible(p.3) {
                 let px = cp.x + [-2.0, 9, 3][k], py = cp.y + [3.0, 5, 9][k]
@@ -848,6 +854,12 @@ extension Scene {
                 plot(cp.x + 9, cp.y + 1, cp.cooler); plot(cp.x + 10, cp.y + 1, cp.cooler)
                 plot(cp.x + 9, cp.y + 2, Colour.mix(cp.cooler, BLACK, 0.2)); plot(cp.x + 10, cp.y + 2, Colour.mix(cp.cooler, BLACK, 0.2))
             }
+        }
+        // whoever's lying on the sun loungers
+        for (si, st) in seats.enumerated() where hp?.visitShown(Visit(kind: 3, i: si, k: 0)) ?? (visible(st.vis) && !night) {
+            own("sunbather", 0)
+            let b = st.look
+            plot(st.x + 1, st.y + 1, b.hair); plot(st.x + 1, st.y + 2, b.skin); plot(st.x + 1, st.y + 3, b.shirt); plot(st.x + 1, st.y + 4, b.skin); plot(st.x + 1, st.y + 5, b.skin)
         }
         for (ti, tr) in trucks.enumerated() {
             own("food truck queue", 0)

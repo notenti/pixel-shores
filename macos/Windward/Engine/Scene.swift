@@ -98,6 +98,7 @@ final class Scene {
     var lifeguard: P2? = nil
     var lighthouse: P2? = nil
     var flags: [P2] = [], firepits: [P2] = [], torches: [P2] = []
+    var seats: [Seat] = []
     var camps: [Camp] = [], trucks: [Truck] = [], chickens: [Chicken] = [], chutes: [Chute] = []
     var palms: [Palm] = []
     var whales: [Whale] = [], dolphinPod: Pod? = nil, critters: [Critter] = [], pinnipeds: [Pinniped] = []
