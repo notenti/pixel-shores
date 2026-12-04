@@ -1,30 +1,40 @@
 // Visitors: the people who come to something on the land (a family to their pop-up tent, someone to the
-// queue at a food truck, a couple to watch a turtle basking) walk there, and walk away again.
+// queue at a food truck, a couple to watch a turtle basking, someone to lie on a sun lounger) walk there, and
+// walk away again.
 //
 // As with the towels and the bathers, the crowd says who should be there; whoever it brings walks in off the
 // edge of the scene to their place, and whoever it sends home walks off again, a few at a time. The first of
-// a family to reach the tent brings the cooler.
+// a family to come brings the tent, rolled up, and the cooler, and the tent goes up once they're there; the
+// last to go takes it down before they leave, and carries it off.
 
 import Foundation
 
 /// someone at a place on the land: `kind` 0 a camper at tent `i` (`k` which of the family), 1 someone in
-/// the queue at food truck `i` (`k` their place in it), 2 the couple watching basking turtle `i`
+/// the queue at food truck `i` (`k` their place in it), 2 the couple watching basking turtle `i`, 3 whoever
+/// lies on sun lounger `i`
 struct Visit: Hashable { var kind: Int; var i: Int; var k: Int }
 
 extension Happenings {
-    static let VISIT_AT_ONCE = 3, VISIT_BACKLOG = 6
+    /// at most this many visitors on their way at once (more would only get in each other's way), and this many
+    /// waiting to go (any more just come or go; more where there are more of them, a row of loungers)
+    var visitAtOnce: Int { 3 }
+    var visitBacklog: Int { max(6, visits.count / 4) }
+    /// how long a tent takes to go up, or come down
+    static let PITCH_S = 4.0
 
     /// everyone who might visit, with how busy the beach must be for them to be there, where they stand, and
     /// the ground that's theirs to walk over (the tent's pitch, the truck's patch, the stretch by the turtle)
     var visits: [(v: Visit, vis: Double, at: P2, ground: Rect)] {
         var out: [(Visit, Double, P2, Rect)] = []
         for (i, cp) in s.camps.enumerated() {
+            // (the pitch is theirs to walk on, but not through the tent while it's up: see pitchTents)
             for (k, p) in cp.ppl.enumerated() { out.append((Visit(kind: 0, i: i, k: k), p.3, P2(cp.x + [-2.0, 9, 3][k], cp.y + [3.0, 5, 9][k] + 1), Rect(x: cp.x - 2, y: cp.y, w: 13, h: 12))) }
         }
         for (i, tr) in s.trucks.enumerated() {
             for (k, p) in tr.q.enumerated() { out.append((Visit(kind: 1, i: i, k: k), p.3, P2(tr.x + 7, tr.y + 4 + Double(k) * 2 + (k > 1 ? 1 : 0)), Rect(x: tr.x, y: tr.y, w: 12, h: 14))) }
         }
         for (i, tb) in s.baskers.enumerated() { if let f = tb.fans { out.append((Visit(kind: 2, i: i, k: 0), f.5, P2(tb.x + 8, tb.y + 5), Rect(x: tb.x - 5, y: tb.y - 5, w: 16, h: 12))) } }
+        for (i, st) in s.seats.enumerated() { out.append((Visit(kind: 3, i: i, k: 0), st.vis, P2(st.x + 1, st.y + 3), st.ground)) }
         return out
     }
 
@@ -32,12 +42,34 @@ extension Happenings {
     func visitShown(_ v: Visit) -> Bool { visitOn[v] == true && !visitBusy.contains(v) }
     /// is anyone of tent i's family there (with the cooler they brought)?
     func campOccupied(_ i: Int) -> Bool { s.camps[i].ppl.indices.contains { visitShown(Visit(kind: 0, i: i, k: $0)) } }
+    /// how far up tent i is (0 rolled up and away, 1 pitched)
+    func tentUp(_ i: Int) -> Double { pitch[i, default: 0] }
+
+    /// Each frame: a tent goes up while its family's there, and comes down once the last of them is leaving
+    /// (who waits for it, see Stroll). While it's up, nobody walks through it, nor brushes its side.
+    func pitchTents(_ dt: Double) {
+        for i in s.camps.indices {
+            let want = campOccupied(i) ? 1.0 : 0.0, p = pitch[i, default: 0]
+            guard p != want else { continue }
+            let q = want > p ? min(1, p + dt / span(Happenings.PITCH_S)) : max(0, p - dt / span(Happenings.PITCH_S))
+            pitch[i] = q
+            if (p > 0) != (q > 0) { block(tentCells(i), q > 0) }
+        }
+    }
+    /// the pixels tent i covers when it's up, and a pixel round it
+    func tentCells(_ i: Int) -> [P2] {
+        let cp = s.camps[i]
+        var out: [P2] = []
+        for y in -1...8 { for x in -1...8 { out.append(P2(cp.x + Double(x), cp.y + Double(y))) } }
+        return out
+    }
 
     /// who visitor v is: what they look like, and what they carry
     func visitParty(_ v: Visit) -> [Beachgoer] {
         switch v.kind {
         case 0: let p = s.camps[v.i].ppl[v.k]; return [Beachgoer(hair: p.2, skin: p.0, shirt: p.1)]
         case 1: let p = s.trucks[v.i].q[v.k]; return [Beachgoer(hair: p.2, skin: p.0, shirt: p.1)]
+        case 3: return [s.seats[v.i].look]
         default:
             let f = s.baskers[v.i].fans!
             return [Beachgoer(hair: f.2, skin: f.1, shirt: f.0), Beachgoer(hair: HAIR[0], skin: f.4, shirt: f.3)]
@@ -49,6 +81,8 @@ extension Happenings {
         guard !visitsSet else { return }
         visitsSet = true
         for (v, vis, _, _) in visits { visitOn[v] = vis < c }
+        // (and the tents of those there already are up)
+        for i in s.camps.indices where campOccupied(i) { pitch[i] = 1; block(tentCells(i), true) }
     }
 
     /// Send a few people to their places on the land, or away from them, as the crowd says.
@@ -60,10 +94,10 @@ extension Happenings {
             let want = vis < now.crowd, on = visitOn[v] == true
             if want && !on { ins.append((v, at, ground)) } else if !want && on { outs.append((v, at, ground)) }
         }
-        let keep = racing ? 0 : Happenings.VISIT_BACKLOG
+        let keep = racing ? 0 : visitBacklog
         for (v, _, _) in ins.dropFirst(keep) { visitOn[v] = true; noteSpot("visitor \(v.kind):\(v.i):\(v.k) in", racing ? "racing" : "backlog") }
         for (v, _, _) in outs.dropFirst(keep) { visitOn[v] = false; noteSpot("visitor \(v.kind):\(v.i):\(v.k) out", racing ? "racing" : "backlog") }
-        guard now.t >= nextVisitTry, outings.filter({ $0 is Stroll }).count < Happenings.VISIT_AT_ONCE else { return }
+        guard now.t >= nextVisitTry, outings.filter({ $0 is Stroll }).count < visitAtOnce else { return }
         // one at a time (finding the way is work)
         let arriving = ins.count >= outs.count
         guard let (v, at, ground) = (arriving ? ins : outs).prefix(keep).first(where: { visitBlocked[$0.0, default: 0] <= now.t }) else { return }
@@ -73,8 +107,11 @@ extension Happenings {
             if visitNoWay[v]! >= 3 { visitNoWay[v] = nil; visitOn[v] = arriving; noteSpot("visitor \(v.kind):\(v.i):\(v.k) \(arriving ? "in" : "out")", "no way") }
             return
         }
-        o.flow = true
+        // (a visitor waits till their whole way is clear of everyone else's, not just their place: there's no
+        // hurry, and meeting someone head on along it is what gets people stuck)
+        o.flow = false
         if clashes(o) { visitBlocked[v] = now.t + range(15, 30); o.cancel(); return }
+        o.flow = true
         visitNoWay[v] = nil; visitBlocked[v] = nil
         o.kind = arriving ? "visitor in" : "visitor out"; o.flow = true
         o.begin()
@@ -88,8 +125,9 @@ extension Happenings {
 final class Stroll: Happening {
     let v: Visit, arriving: Bool
     private let way: PathLine
-    /// the cooler, carried by the first of a family to come (or the last to go)
+    /// the cooler and the rolled-up tent, carried by the first of a family to come (or the last to go)
     private let cooler: RGB?
+    private var tent: RGB? { cooler != nil ? h.s.camps[v.i].c : nil }
 
     private init(_ h: Happenings, _ v: Visit, arriving: Bool, way: PathLine) {
         self.v = v; self.arriving = arriving; self.way = way
@@ -97,7 +135,10 @@ final class Stroll: Happening {
         super.init(h)
         party = h.visitParty(v)
     }
-    override var describe: String { String(format: "%@ %d (%d)", ["camper at tent", "in the queue at truck", "turtle watchers at"][v.kind], v.i, v.k) }
+    override var describe: String {
+        String(format: "%@ %d (%d) at (%.0f, %.0f)%@", ["camper at tent", "in the queue at truck", "turtle watchers at", "sunbather on lounger"][v.kind], v.i, v.k,
+               pathAt(way, arriving ? way.L : 0).p.x, pathAt(way, arriving ? way.L : 0).p.y, cooler != nil ? (arriving ? ", bringing the tent" : ", taking the tent") : "")
+    }
 
     static func make(_ h: Happenings, _ v: Visit, _ at: P2, _ ground: Rect, arriving: Bool) -> Stroll? {
         guard var r = h.exitRoute(from: at, allow: ground) else { return nil }
@@ -118,6 +159,8 @@ final class Stroll: Happening {
 
     override func step(_ n: Happenings.Now) -> Bool {
         since += n.dt
+        // the last of a family to go takes the tent down first
+        if !arriving && tent != nil && h.tentUp(v.i) > 0 { return true }
         if moveLegs(n) {
             if arriving { h.visitOn[v] = true }
             h.visitBusy.remove(v)
@@ -132,5 +175,10 @@ final class Stroll: Happening {
         return true
     }
 
-    override func figures() -> [Figure] { legFigures(carry: { L in L.who == 0 ? self.cooler : nil }) }
+    override func figures() -> [Figure] {
+        var out = legFigures(carry: { L in L.who == 0 ? self.cooler : nil })
+        // (the tent, rolled up over a shoulder, once it's down: not while it's being taken down)
+        if let t = tent, arriving || h.tentUp(v.i) <= 0 { for i in out.indices where out[i].who == 0 && out[i].alpha >= 1 { out[i].pole = t } }
+        return out
+    }
 }

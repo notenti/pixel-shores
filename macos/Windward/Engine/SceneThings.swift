@@ -21,11 +21,19 @@ struct PathLine { var pts: [P2]; var cum: [Double]; var L: Double; var kind = ""
 struct Umbrella { var cx, cy, r: Double; var fab: [RGB]; var off: Double }
 /// A folding beach chair someone brought, set up beside their towel.
 struct Chair { var x, y: Double; var fab: [RGB] }
+/// A surfboard someone brought, laid on the sand beside their towel.
+struct Board { var x, y: Double; var c: RGB }
 /// A towel, and whatever its people bring with them (an umbrella, a chair): nothing on the sand but the
 /// fixtures is just there; it comes with someone, goes up when they've set out the towel, and goes home with them.
-struct Towel { var x, y: Double; var fab: [RGB]; var r: [Double]; var vis: Double; var umb: Umbrella? = nil; var chair: Chair? = nil }
+struct Towel { var x, y: Double; var fab: [RGB]; var r: [Double]; var vis: Double; var umb: Umbrella? = nil; var chair: Chair? = nil; var board: Board? = nil }
 struct Basker { var x, y, ang, ph: Double; var fans: (RGB, RGB, RGB, RGB, RGB, Double)? }
-struct Camp { var x, y: Double; var ppl: [(RGB, RGB, RGB, Double)]; var cooler: RGB }
+/// A family's pop-up tent: where it's pitched, its canvas, the family and their cooler. It's up only while
+/// they're there (see Happenings.pitch).
+struct Camp { var x, y: Double; var ppl: [(RGB, RGB, RGB, Double)]; var cooler: RGB; var c: RGB }
+/// A sun lounger and whoever comes to lie on it: where it is, the ground that's theirs to walk on (the
+/// lounger itself: they step on from its ends, not across their neighbour's), how they look and how busy the
+/// beach must be for them to be there.
+struct Seat { var x, y: Double; var ground: Rect; var look: Beachgoer; var vis: Double }
 struct Truck { var x, y: Double; var q: [(RGB, RGB, RGB, Double)] }
 struct Chicken { var x, y, ph: Double; var c: RGB }
 struct Chute { var x0, ph, per: Double; var c: [RGB]; var drift: Double }
@@ -218,17 +226,30 @@ extension Scene {
         if style != "straw" { bset(cx, cy, RGB(90, 70, 50)) }
     }
 
+    /// A sun lounger (the beach's own, so it stays put). Whoever lies on it comes and goes with the crowd (see
+    /// SceneVisitors).
     func lounger(_ x: Double, _ y: Double, _ c: RGB) {
         let r = roll()
         for yy in 0..<7 { for xx in 0..<3 { cast(x + Double(xx), y + Double(yy), 0.4, 0.4, 0.7) } }
         for yy in 0..<7 { for xx in 0..<3 {
             bset(x + Double(xx), y + Double(yy), (xx == 0 || xx == 2) ? RGB(236, 236, 232) : (yy < 2 ? Colour.mix(c, Colour.WHITE, 0.3) : c))
         } }
-        if !night && !WX["rain"].truthy && r[0] < 0.55 * (WX["people"].num ?? 1) {
-            let sk = SKIN[Int((r[1] * Double(SKIN.count)).rounded(.down))]
-            bset(x + 1, y + 1, HAIR[Int((r[2] * Double(HAIR.count)).rounded(.down))]); bset(x + 1, y + 2, sk)
-            bset(x + 1, y + 3, CLOTH[Int((r[3] * Double(CLOTH.count)).rounded(.down))]); bset(x + 1, y + 4, sk); bset(x + 1, y + 5, sk)
-        }
+        let look = Beachgoer(hair: HAIR[Int((r[2] * Double(HAIR.count)).rounded(.down))], skin: SKIN[Int((r[1] * Double(SKIN.count)).rounded(.down))],
+                             shirt: CLOTH[Int((r[3] * Double(CLOTH.count)).rounded(.down))])
+        seats.append(Seat(x: x, y: y, ground: Rect(x: x, y: y, w: 3, h: 7), look: look, vis: Noise.hash2(x, y, sd + 321)))
+    }
+
+    /// A pop-up tent at (x, y) (8 × 8 when it's up), `up` of the way up: it opens out from the middle as
+    /// its legs go out, and casts its shadow as it rises.
+    static func tent(_ x: Double, _ y: Double, _ c: RGB, _ up: Double, _ sv: P2, _ amt: Double, _ put: (Double, Double, RGB, Double) -> Void) {
+        let n = max(2, Int((8 * Colour.clamp(up, 0, 1)).rounded())), o = Double(8 - n) / 2, WHITE = Colour.WHITE, BLACK = Colour.BLACK
+        let rise = 0.9 * up, sh = 0.2 * amt / 0.4
+        for yy in 0..<n { for xx in 0..<n { put((x + o + Double(xx) + sv.x * rise).rounded(), (y + o + Double(yy) + sv.y * rise).rounded(), Colour.SHADOW, sh) } }
+        let m = n - 1
+        for yy in 0..<n { for xx in 0..<n {
+            let col = (xx == yy || xx == m - yy) ? Colour.mix(c, WHITE, 0.28) : (xx == 0 || yy == 0) ? Colour.mix(c, WHITE, 0.12) : (xx == m || yy == m) ? Colour.mix(c, BLACK, 0.25) : c
+            put((x + o + Double(xx)).rounded(), (y + o + Double(yy)).rounded(), col, 1)
+        } }
     }
 
     // MARK: - polylines
