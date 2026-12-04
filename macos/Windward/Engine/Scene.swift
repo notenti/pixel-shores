@@ -186,6 +186,8 @@ final class Scene {
 
     // MARK: - real place: sample the site grid onto the canvas
 
+    /// the most of the sand the places of the things people bring may take (see buildProps)
+    static let SAND_SHARE = 0.22
     static let SC = (sea: UInt8(126), reef: UInt8(102), fresh: UInt8(119), sand: UInt8(115), rock: UInt8(114),
                      veg: UInt8(118), lawn: UInt8(103), land: UInt8(100), park: UInt8(80), paved: UInt8(112))
     @inline(__always) func isSea(_ ch: UInt8) -> Bool { ch == Scene.SC.sea || ch == Scene.SC.reef }
@@ -195,7 +197,10 @@ final class Scene {
         site = S
         let SC = Scene.SC
         // zoom in on the middle of the site, and put the back of the sand two-thirds of the way down
-        let zoom = B["zoom"].or(0.7), vw = S.w * zoom, ox = (S.w - vw) / 2
+        // (how much of it: enough that the people and the things they bring, drawn bigger than life so they can be
+        // made out, are about twice their real size beside the true-to-scale roads and buildings, and the cars and
+        // tents about true)
+        let zoom = EngineData.zoomOverride ?? B["zoom"].or(0.5), vw = S.w * zoom, ox = (S.w - vw) / 2
         mpp = vw / Double(W); oxM = ox
         let target = B["beachShare"].or(0.67), vh = Double(H) * mpp, cs = S.cell
         let c0 = Int((ox / cs).rounded(.down)), c1 = Int(((ox + vw) / cs).rounded(.up))

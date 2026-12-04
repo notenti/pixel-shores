@@ -26,6 +26,8 @@ while let k = args.popFirst() {
     opt[String(k.dropFirst(2))] = v
 }
 let dims = opt["size"]!.split(separator: "x").compactMap { Int($0) }
+// --zoom z shows a real beach closer (or further off) than it is: z of the site across the view
+if let z = opt["zoom"].flatMap(Double.init) { EngineData.zoomOverride = z }
 guard dims.count == 2, let hour = Double(opt["hour"]!), let k = Int(opt["scale"]!), k >= 1 else { print("bad --size, --hour or --scale"); exit(1) }
 let (W, H) = (dims[0], dims[1])
 // --hours from:to:step renders a run of hours into the directory --out, the animation carrying on between them
