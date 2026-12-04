@@ -126,6 +126,10 @@ final class Happenings {
     /// the campers, the queue at the food trucks and the turtle watchers: whether each is at their place (they
     /// only get there by walking in, see SceneVisitors), and those on their way
     var visitOn: [Visit: Bool] = [:], visitBusy = Set<Visit>(), visitsSet = false
+    /// who's sitting at each picnic table (whoever came from the queue with their food: see SceneVisitors)
+    var dinerLook: [Visit: Beachgoer] = [:]
+    /// who's queueing at each food truck, once someone at its front has gone to sit down (the next to come is someone else)
+    var queueLook: [Visit: Beachgoer] = [:]
     /// how far up each family's tent is (see pitchTents)
     var pitch: [Int: Double] = [:]
     var nextVisit = 0.0, nextVisitTry = 0.0, visitNoWay: [Visit: Int] = [:], visitBlocked: [Visit: Double] = [:]

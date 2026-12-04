@@ -865,9 +865,17 @@ extension Scene {
             own("food truck queue", 0)
             for (k, p) in tr.q.enumerated() where (hp?.visitShown(Visit(kind: 1, i: ti, k: k)) ?? visible(p.3)) && !night {
                 let px = tr.x + 7, py = tr.y + 4 + Double(k) * 2 + (k > 1 ? 1 : 0)
-                plot(px, py, p.2); plot(px + 1, py, p.1)
+                let b = hp?.visitParty(Visit(kind: 1, i: ti, k: k)).first ?? Beachgoer(hair: p.2, skin: p.0, shirt: p.1)
+                plot(px, py, b.hair); plot(px + 1, py, b.shirt)
             }
-            if visible(0.4) { plot(tr.x + 8, tr.y + 8, tr.q[0].0); plot(tr.x + 11, tr.y + 12, tr.q[1].1) }
+            // whoever's eating at the picnic table (they came from the queue, or brought theirs), and their food
+            for k in 0..<2 where hp?.visitShown(Visit(kind: 4, i: ti, k: k)) ?? (visible(0.4) && !night) {
+                own("diner", 0)
+                let p = tr.q[k], b = hp?.visitParty(Visit(kind: 4, i: ti, k: k)).first ?? Beachgoer(hair: p.2, skin: p.0, shirt: p.1)
+                let seat = Happenings.dinerSeat(tr, k), away = k == 0 ? -1.0 : 1.0
+                plot(seat.x, seat.y + away, b.hair); plot(seat.x, seat.y, b.shirt)
+                plot(seat.x + (k == 0 ? 1 : -1), seat.y - away, RGB(248, 246, 238))
+            }
         }
         for ck in chickens where !night {
             own("chicken", 0)
