@@ -196,7 +196,7 @@ body.close .hint .near{display:inline}
       <p id="wDesc"></p>
     </div>
     <div class="day">
-      <span class="clock"><span class="lbl">Hawaiʻi now</span> <span id="wClock"></span></span>
+      <span class="clock"><span class="lbl">Friday</span> 4:30 PM</span>
       <div class="nav">
         <button id="prev" aria-label="Previous beach"><span class="k">‹</span><span class="nm" id="prevName"></span></button>
         <button id="next" aria-label="Next beach"><span class="nm" id="nextName"></span><span class="k">›</span></button>
@@ -578,21 +578,16 @@ function tickClock(){clockLbl.textContent=MODES[mode].lbl;clockTime.textContent=
 setInterval(tickClock,15000);
 
 // ---------------------------------------------------------------------------------------------------------------
-// A beach's world, as it is now: for each hour from 6 AM to 10 PM there's a minute of it rendered by the app's own
-// engine at its real pace (worlds/<id>/<HH>.mp4, from tools/site/build.sh); the page plays the one for the hour it
-// is in Hawaiʻi, over and over, fading across the seam, and moves on to the next when the hour turns. At night
-// (10 PM to 6 AM) it's the ten o'clock one. The day rendered is a Friday, so nine o'clock has the fireworks.
-// It's drawn through the canvas, which keeps the pixels sharp and does the mosaic in and out.
-const FIRST_H=6, LAST_H=22;
-const clipHour=h=>h>=FIRST_H&&h<LAST_H+1?Math.floor(h):LAST_H;
+// A beach's world: twenty seconds of a Friday afternoon there, rendered by the app's own engine at its real pace
+// (worlds/<id>.mp4, from tools/site/build.sh), looped with a fade across the seam so nobody jumps. It's drawn
+// through the canvas, which keeps the pixels sharp and does the mosaic in and out.
 const world=document.getElementById("world"), wcv=document.getElementById("wcanvas"), wctx=wcv.getContext("2d");
 const vid=document.createElement("video");vid.muted=true;vid.loop=false;vid.playsInline=true;vid.preload="auto";vid.setAttribute("playsinline","");
-const wClock=document.getElementById("wClock");
 const wtmp=document.createElement("canvas"), wtctx=wtmp.getContext("2d");
-// the frame faded from, across a loop's seam or a change of hour
+// the frame faded from, across the loop's seam
 const fadeCv=document.createElement("canvas");fadeCv.width=640;fadeCv.height=400;const fadeCtx=fadeCv.getContext("2d");
 let fadeFrom=0;const FADE_MS=900;
-let current=-1, ready=false, wMosaic=1, gen=0, shownHour=-1, shownMin=-1;
+let current=-1, ready=false, wMosaic=1, gen=0;
 
 function openPlace(idx, fromHash){
   const p=PLACES[idx];current=idx;card.classList.remove("on");
@@ -601,11 +596,10 @@ function openPlace(idx, fromHash){
   document.getElementById("wName").textContent=p.name;document.getElementById("wDesc").textContent=p.d;
   const pv=PLACES[(idx+PLACES.length-1)%PLACES.length],nx=PLACES[(idx+1)%PLACES.length];
   document.getElementById("prevName").textContent=pv.name;document.getElementById("nextName").textContent=nx.name;
-  document.getElementById("wLive").textContent=`${p.name}, ${ISLES[p.isle].name}, as it is now.`;
+  document.getElementById("wLive").textContent=`${p.name}, ${ISLES[p.isle].name}, on a Friday afternoon.`;
   document.title=`${p.name} · Windward`;
   const myGen=++gen;
-  shownHour=clipHour(hstNow().h);tickWorldClock(true);
-  load(p.id,shownHour,myGen,false);
+  load(p.id,myGen);
   const inWorld=world.classList.contains("on");
   const tgt={x:px(p.lon),y:py(p.lat),z:Math.max(W/.02/K,cam.z)};
   const reveal=()=>{if(myGen!==gen)return;world.classList.add("on");world.setAttribute("aria-hidden","false");document.body.classList.add("inworld");
@@ -629,13 +623,12 @@ function closePlace(){
 }
 function animateMosaic(set,a,b,ms,done){const s=performance.now();const f=now=>{const u=clamp((now-s)/ms,0,1);set(Math.round(lerp(a,b,u*u*(3-2*u))));if(u<1)requestAnimationFrame(f);else done&&done()};requestAnimationFrame(f)}
 
-function load(id,hour,myGen,fade){
-  if(fade&&ready){fadeCtx.drawImage(wcv,0,0);fadeFrom=performance.now()}
+function load(id,myGen){
   ready=false;vid.pause();
-  // a stand-in while the first clip loads: the beach's preview
-  if(!fade){const pre=new Image();pre.src=`previews/${id}.png`;pre.onload=()=>{if(myGen===gen&&!ready)drawCover(pre)}}
+  // a stand-in while the loop loads: the beach's preview
+  const pre=new Image();pre.src=`previews/${id}.png`;pre.onload=()=>{if(myGen===gen&&!ready)drawCover(pre)};
   vid.onloadeddata=()=>{if(myGen!==gen)return;ready=true;if(!reduce)vid.play().catch(()=>{})};
-  vid.src=`worlds/${id}/${String(hour).padStart(2,"0")}.mp4`;vid.load();
+  vid.src=`worlds/${id}.mp4`;vid.load();
 }
 // round again: from the clip's last frame back to its first, faded across so nobody jumps
 vid.addEventListener("ended",()=>{if(current<0)return;fadeCtx.drawImage(wcv,0,0);fadeFrom=performance.now();vid.currentTime=0;vid.play().catch(()=>{})});
@@ -653,13 +646,6 @@ function renderDay(now){
   const u=(now-fadeFrom)/FADE_MS;
   if(u<1){wctx.globalAlpha=1-u*u*(3-2*u);wctx.drawImage(fadeCv,0,0);wctx.globalAlpha=1}
 }
-// the clock in Hawaiʻi; when the hour turns, the next hour's clip
-function tickWorldClock(force){
-  const h=hstNow().h, m=Math.floor(h*60);
-  if(m!==shownMin||force){shownMin=m;wClock.textContent=fmtH(h)}
-  if(current>=0&&!force){const ch=clipHour(h);if(ch!==shownHour){shownHour=ch;load(PLACES[current].id,ch,gen,true)}}
-}
-setInterval(()=>tickWorldClock(false),5000);
 document.getElementById("back").onclick=closePlace;
 document.getElementById("prev").onclick=()=>openPlace((current+PLACES.length-1)%PLACES.length);
 document.getElementById("next").onclick=()=>openPlace((current+1)%PLACES.length);

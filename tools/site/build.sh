@@ -1,23 +1,18 @@
 #!/bin/bash
-# Render each beach with the app's own engine as short videos for the site: for every hour from 6 AM to 10 PM,
-# a minute from the top of the hour at its real pace (site/worlds/<id>/<HH>.mp4, one engine step per frame at
-# 12 fps). The site plays the clip for the hour it is in Hawaiʻi now, so what you see is the beach as it is at
-# that time, light, crowd and all.
-#   tools/site/build.sh              every beach
+# Render each beach for the site with the app's own engine: twenty seconds of a Friday afternoon at half past
+# four, at its real pace (site/worlds/<id>.mp4, one engine step per frame at 12 fps). The page loops it.
+#   tools/site/build.sh              every beach (a few minutes)
 #   tools/site/build.sh waikiki maui just these
-# The day is a Friday, so the nine o'clock clip has the fireworks.
-#
-# The clips (~400 MB in all) aren't kept in git: they're rebuilt here and deployed from site/worlds.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 PLACES=(waikiki hanauma lanikai makapuu waimea pipeline laniakea mokuleia kaanapali napili makena hookipa waianapanapa)
 [ $# -gt 0 ] && PLACES=("$@")
 DATE=2026-12-04
-FIRST=6 LAST=22
-CLIP=60                          # seconds of each hour
+HOUR=16.5
+CLIP=20                          # seconds
 STEP=$(echo "1/12/3600" | bc -l) # hours per frame: real time at 12 fps
-SPAN=$(echo "$CLIP/3600" | bc -l)
+TO=$(echo "$HOUR+$CLIP/3600" | bc -l)
 SIZE=640x400
 
 # the snapshot tool, built from the app's engine
@@ -28,15 +23,17 @@ swiftc -O -swift-version 5 macos/Windward/Engine/*.swift tools/snapshot/main.swi
 swiftc -O tools/site/video.swift -o build/site/video
 
 for id in "${PLACES[@]}"; do
-  mkdir -p "site/worlds/$id"
-  for h in $(seq $FIRST $LAST); do
-    hh=$(printf %02d "$h"); dir="build/site/frames/$id/$hh"
+  dir="build/site/frames/$id"
+  # (the snapshot tool very occasionally crashes, and the same clip renders fine again: a few tries each)
+  for try in 1 2 3; do
     rm -rf "$dir"; mkdir -p "$dir"
-    build/snapshot/snapshot build/snapshot/resources --coast "$id" --date "$DATE" --hours "$h:$(echo "$h+$SPAN" | bc -l):$STEP" \
-      --step-ms 83 --settle 0 --sleep-ms 2 --size "$SIZE" --out "$dir/" > /dev/null
-    # played straight through, never sought: a keyframe every ten seconds keeps each clip to a couple of MB
-    KEYFRAME_S=10 QUALITY=0.5 build/site/video "$dir" "site/worlds/$id/$hh.mp4" 12
-    rm -rf "$dir"
+    build/snapshot/snapshot build/snapshot/resources --coast "$id" --date "$DATE" --hours "$HOUR:$TO:$STEP" \
+      --step-ms 83 --settle 0 --sleep-ms 2 --size "$SIZE" --out "$dir/" > /dev/null && break
+    echo "$id: the render stopped (try $try)" >&2
+    [ "$try" = 3 ] && exit 1
   done
+  # each art pixel a 2×2 block, so the video's half-size colour lines up with the art and stays crisp
+  KEYFRAME_S=5 QUALITY=0.75 build/site/video "$dir" "site/worlds/$id.mp4" 12 2
+  rm -rf "$dir"
   cp "macos/Previews/$id.png" site/previews/
 done

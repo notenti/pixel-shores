@@ -1,7 +1,7 @@
 // Joins a directory of PNG frames (0000.png on) into an H.264 MP4 for the site's beach worlds.
 //   video <frames-dir> <out.mp4> [fps] [scale]        BITRATE=1500000 or QUALITY=0.8, KEYFRAME_S=1 in the environment
-// One art pixel per video pixel (scale 1) holds the dithering best for the size: doubling the pixels to line
-// the 4:2:0 colour samples up with the art costs more bits than it saves. A keyframe every second (KEYFRAME_S) keeps
+// Scale 2 (each art pixel a 2×2 block) lines the 4:2:0 colour samples up with the art, so single-pixel
+// colours stay crisp; at scale 1 they smear. A keyframe every second (KEYFRAME_S) keeps
 // seeking quick; a clip that's only ever played through can space them out, which saves most of its size. Tagged BT.709, which browsers decode back to the frames' own colours.
 
 import Foundation
