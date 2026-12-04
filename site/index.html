@@ -69,7 +69,6 @@ a{color:inherit}
 .card.on{opacity:1;transform:none}
 .card img{display:block;width:220px;height:143px;image-rendering:pixelated;border-radius:1px}
 .card h3{font:500 20px/1.1 var(--serif);margin:10px 4px 4px}
-.card p{font-size:12.5px;line-height:1.4;color:var(--ink-dim);margin:0 4px 4px}
 .card .go{font:400 11px/1 var(--pixel);color:var(--sun);margin:8px 4px 4px;letter-spacing:.06em}
 
 /* ---------- chrome ---------- */
@@ -115,7 +114,6 @@ h1{font:400 clamp(42px,5.6vw,84px)/.98 var(--serif);letter-spacing:-.022em;text-
 .winfo{position:absolute;left:var(--gutter);bottom:118px;max-width:min(620px,calc(100vw - 2*var(--gutter)))}
 .winfo h2{font:400 clamp(38px,5vw,72px)/1 var(--serif);letter-spacing:-.02em;text-shadow:0 2px 24px rgba(0,0,0,.5)}
 .winfo .where{margin-top:10px;font:400 14px/1 var(--pixel);letter-spacing:.04em;color:var(--sun)}
-.winfo p{margin-top:12px;font-size:clamp(14px,1.15vw,17px);line-height:1.5;color:var(--ink-dim);max-width:500px;text-shadow:0 1px 10px rgba(0,0,0,.7)}
 .day{position:absolute;left:var(--gutter);right:var(--gutter);bottom:clamp(22px,4.5vh,44px);display:flex;align-items:center;gap:16px}
 .clock{font:400 15px/1 var(--pixel);letter-spacing:.03em;flex:1}
 .clock .lbl{color:var(--sun)}
@@ -158,7 +156,7 @@ body.close .hint .near{display:inline}
 <div class="vignette"></div>
 <div id="labels" aria-hidden="true"></div>
 <div id="pins"></div>
-<div class="card" id="card" aria-hidden="true"><img alt=""><h3></h3><p></p><div class="go">Click to visit →</div></div>
+<div class="card" id="card" aria-hidden="true"><img alt=""><h3></h3><div class="go">Click to visit →</div></div>
 
 <header class="top">
   <a class="mark" href="#" id="home"><img src="icon.png" alt="">Windward</a>
@@ -193,7 +191,6 @@ body.close .hint .near{display:inline}
     <div class="winfo">
       <h2 id="wName"></h2>
       <div class="where" id="wIsland"></div>
-      <p id="wDesc"></p>
     </div>
     <div class="day">
       <span class="clock"><span class="lbl">Friday</span> 4:30 PM</span>
@@ -211,19 +208,19 @@ body.close .hint .near{display:inline}
 // ---------------------------------------------------------------------------------------------------------------
 // The beaches, all thirteen real, from OpenStreetMap.
 const PLACES = [
-  {id:"mokuleia",  name:"Mokulēʻia",          isle:"oahu", lat:21.5801, lon:-158.1523, d:"A quiet ironwood shore. Kitesurfers out on the water, skydivers drifting down, and monk seals resting behind rope rings."},
-  {id:"waimea",    name:"Waimea Bay",          isle:"oahu", lat:21.6413, lon:-158.0656, d:"The river lagoon, Kam Highway traffic and families' pop-up tents. Someone jumps off the rock at sunset."},
-  {id:"laniakea",  name:"Laniākea",            isle:"oahu", lat:21.6190, lon:-158.0855, d:"Honu basking on the sand with onlookers all round. Food trucks, highway traffic, and sometimes a monk seal."},
-  {id:"pipeline",  name:"ʻEhukai · Pipeline",  isle:"oahu", lat:21.6647, lon:-158.0527, d:"Big surf packed with surfers. Beach houses, ironwoods and chickens behind the sand."},
-  {id:"lanikai",   name:"Lanikai Beach",       isle:"oahu", lat:21.3931, lon:-157.7154, d:"Beach houses, paddleboards and kayaks heading out to the Mokulua islands."},
-  {id:"makapuu",   name:"Makapuʻu Beach",      isle:"oahu", lat:21.3107, lon:-157.6603, d:"Heavy shorebreak full of bodysurfers. Humpbacks offshore and ʻiwa wheeling overhead."},
-  {id:"hanauma",   name:"Hanauma Bay",         isle:"oahu", lat:21.2690, lon:-157.6938, d:"A crater bay whose reef flats fill with snorkelers and honu. No boats."},
-  {id:"waikiki",   name:"Waikīkī Beach",       isle:"oahu", lat:21.2766, lon:-157.8270, d:"Hotels and Kalākaua Avenue traffic. Surf lessons, outrigger canoes, catamarans and tiki torches after dark."},
-  {id:"napili",    name:"Nāpili Bay",          isle:"maui", lat:20.9948, lon:-156.6670, d:"A sheltered bay with condos and pools. Lots of honu and snorkelers."},
-  {id:"kaanapali", name:"Kāʻanapali Beach",    isle:"maui", lat:20.9265, lon:-156.6955, d:"Resorts and golf, catamarans and humpbacks. A cliff diver jumps from Black Rock at sunset."},
-  {id:"makena",    name:"Mākena · Big Beach",  isle:"maui", lat:20.6318, lon:-156.4458, d:"Wide sand and kiawe scrub. Heavy shorebreak, and food trucks by the lot."},
-  {id:"hookipa",   name:"Hoʻokipa",            isle:"maui", lat:20.9335, lon:-156.3567, d:"Windsurfers and surfers, and dozens of honu hauled out on the sand."},
-  {id:"waianapanapa", name:"Waiʻānapanapa",    isle:"maui", lat:20.7871, lon:-156.0024, d:"A black-sand cove on the Hāna coast, with lava cliffs and jungle trails."},
+  {id:"mokuleia",  name:"Mokulēʻia",          isle:"oahu", lat:21.5801, lon:-158.1523},
+  {id:"waimea",    name:"Waimea Bay",          isle:"oahu", lat:21.6413, lon:-158.0656},
+  {id:"laniakea",  name:"Laniākea",            isle:"oahu", lat:21.6190, lon:-158.0855},
+  {id:"pipeline",  name:"ʻEhukai · Pipeline",  isle:"oahu", lat:21.6647, lon:-158.0527},
+  {id:"lanikai",   name:"Lanikai Beach",       isle:"oahu", lat:21.3931, lon:-157.7154},
+  {id:"makapuu",   name:"Makapuʻu Beach",      isle:"oahu", lat:21.3107, lon:-157.6603},
+  {id:"hanauma",   name:"Hanauma Bay",         isle:"oahu", lat:21.2690, lon:-157.6938},
+  {id:"waikiki",   name:"Waikīkī Beach",       isle:"oahu", lat:21.2766, lon:-157.8270},
+  {id:"napili",    name:"Nāpili Bay",          isle:"maui", lat:20.9948, lon:-156.6670},
+  {id:"kaanapali", name:"Kāʻanapali Beach",    isle:"maui", lat:20.9265, lon:-156.6955},
+  {id:"makena",    name:"Mākena · Big Beach",  isle:"maui", lat:20.6318, lon:-156.4458},
+  {id:"hookipa",   name:"Hoʻokipa",            isle:"maui", lat:20.9335, lon:-156.3567},
+  {id:"waianapanapa", name:"Waiʻānapanapa",    isle:"maui", lat:20.7871, lon:-156.0024},
 ];
 const ISLES = {
   niihau:{name:"Niʻihau", lat:21.70, lon:-160.15},
@@ -510,7 +507,7 @@ const LEFT=new Set(["mokuleia","laniakea","waikiki","kaanapali","makena"]);
 for(const id of LEFT) pinEls[id].classList.add("left");
 
 function showCard(p,b){
-  card.querySelector("img").src=`previews/${p.id}.png`;card.querySelector("h3").textContent=p.name;card.querySelector("p").textContent=p.d;
+  card.querySelector("img").src=`previews/${p.id}.png`;card.querySelector("h3").textContent=p.name;
   const r=b.getBoundingClientRect();let x=r.left+r.width/2-118,y=r.top-card.offsetHeight-14;
   if(y<70)y=r.bottom+14;x=clamp(x,12,innerWidth-248);card.style.left=x+"px";card.style.top=y+"px";card.classList.add("on");
 }
@@ -595,7 +592,7 @@ function openPlace(idx, fromHash){
   const p=PLACES[idx];current=idx;card.classList.remove("on");
   if(location.hash!=="#"+p.id)history.pushState(null,"","#"+p.id);
   document.getElementById("wIsland").textContent=ISLES[p.isle].name;
-  document.getElementById("wName").textContent=p.name;document.getElementById("wDesc").textContent=p.d;
+  document.getElementById("wName").textContent=p.name;
   const pv=PLACES[(idx+PLACES.length-1)%PLACES.length],nx=PLACES[(idx+1)%PLACES.length];
   document.getElementById("prevName").textContent=pv.name;document.getElementById("nextName").textContent=nx.name;
   document.getElementById("wLive").textContent=`${p.name}, ${ISLES[p.isle].name}, on a Friday afternoon.`;
