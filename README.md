@@ -28,16 +28,16 @@ Windward draws a seaside from above, one pixel at a time, and keeps it alive on 
 
 ### Get it
 
-**[Download Windward for Mac](https://github.com/notenti/windward/releases/latest/download/Windward.zip)** (macOS 13 or later), unzip it, and move **Windward.app** to Applications. All versions are on the [releases page](https://github.com/notenti/windward/releases). The app isn't notarized, so the first time, right-click it and choose **Open**. If macOS still refuses, run `xattr -dr com.apple.quarantine "/Applications/Windward.app"`.
+**A download is coming soon** at [windward.day](https://windward.day) (macOS 13 or later). Until then, you can build it yourself.
 
-**Or build it** on your Mac. It needs macOS 13 or later and Apple's command line tools (`xcode-select --install`):
+**Build it** on your Mac. It needs macOS 13 or later and Apple's command line tools (`xcode-select --install`):
 
 ```sh
 ./macos/build.sh
 open "dist/Windward.app"
 ```
 
-Either way you get one universal app for Apple silicon and Intel Macs.
+You get one universal app for Apple silicon and Intel Macs.
 
 ### The menu
 
