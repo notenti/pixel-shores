@@ -8,7 +8,7 @@
 
 ![Thirteen Hawaiian beaches drawn from their real OpenStreetMap layouts](docs/hawaii.png)
 
-Windward draws a seaside from above, one pixel at a time, and keeps it alive on your desktop. The tide comes in, boats head out at dawn, the beach fills up by lunch, fog burns off, lights come on at dusk, and some Friday nights there are fireworks. Every place is a real Hawaiian beach: thirteen on Oʻahu and Maui, drawn from their OpenStreetMap layouts, with a different one every day if you like.
+Windward draws a seaside from above, one pixel at a time, and keeps it alive on your desktop. The tide comes in, boats head out at dawn, the beach fills up by lunch, fog burns off, lights come on at dusk, and some Friday nights there are fireworks. Every beach is a real one: thirteen on Oʻahu and Maui, drawn from their OpenStreetMap layouts, with a different one every day if you like.
 
 ## The Mac app
 
@@ -30,16 +30,16 @@ Windward draws a seaside from above, one pixel at a time, and keeps it alive on 
 
 ### Get it
 
-**[Download Windward for Mac](https://github.com/notenti/windward/releases/latest/download/Windward.zip)** (macOS 13 or later), unzip it, and move **Windward.app** to Applications. All versions are on the [releases page](https://github.com/notenti/windward/releases). The app isn't notarized, so the first time, right-click it and choose **Open**. If macOS still refuses, run `xattr -dr com.apple.quarantine "/Applications/Windward.app"`.
+**A download is coming soon** at [windward.day](https://windward.day) (macOS 13 or later). Until then, you can build it yourself.
 
-**Or build it** on your Mac. It needs macOS 13 or later and Apple's command line tools (`xcode-select --install`):
+**Build it** on your Mac. It needs macOS 13 or later and Apple's command line tools (`xcode-select --install`):
 
 ```sh
 ./macos/build.sh
 open "dist/Windward.app"
 ```
 
-Either way you get one universal app for Apple silicon and Intel Macs.
+You get one universal app for Apple silicon and Intel Macs.
 
 ### The menu
 
@@ -48,11 +48,11 @@ The first time a shore is on your desktop, a note points at the water-waves icon
 | | |
 |---|---|
 | **Coast** | any of the thirteen beaches, each with a picture, or any beach |
-| **New place every day** or **Keep this place** | a new place each morning, or keep the one that's showing |
-| **Shuffle**, **Go back** | another place now, or the one before |
+| **New beach every day** or **Keep this beach** | a new beach each morning, or keep the one that's showing |
+| **Shuffle**, **Go back** | another beach now, or the one before |
 | **Weather** | suits the coast, or pin clear, clouds, morning fog, overcast, showers or storm |
 | **Play a day** | the whole day in 2 minutes, or just the day's happenings |
-| **Show conditions on the desktop** | the place, light, weather, sunrise and sunset, crowd and tide in a corner of the desktop (and the scene's clock while a day plays) |
+| **Show conditions on the desktop** | the beach, light, weather, sunrise and sunset, crowd and tide in a corner of the desktop (and the scene's clock while a day plays) |
 | **Pause**, **Quit** | |
 
 **Settings…** (⌘,) holds the set-once options:
@@ -73,13 +73,13 @@ The scene is drawn on a small grid (screen ÷ 4) and scaled up, so there's far l
 | One frame | about 0.3–0.7 ms of CPU for what moves, and 0.2–0.3 ms of GPU time for every pixel, on an M4 Max |
 | Energy impact | about 5 in Activity Monitor at 10 frames a second |
 | Memory | about 290 MB; about 160 MB of it is what macOS keeps for any process that uses the GPU on an M4 Max (less on smaller GPUs) |
-| A new place | about a tenth of a second to build, in the background, while the old one keeps animating |
+| A new beach | about a tenth of a second to build, in the background, while the old one keeps animating |
 
 It tries hard to stay out of your battery's way:
 
 * **The GPU draws every pixel.** The CPU only moves things: it writes the boats, people, animals and lights into sparse sprite layers the GPU reads directly, and a few dozen numbers for the light, tide and weather. One Metal compute kernel draws the water, foam, caustics, clouds, fog, light, glowing crests and palm crowns with those sprites in between, straight into a layer at one drawable pixel per art pixel. The window server scales it up with crisp pixels and matches its colours to the display.
-* **Little to upload.** A place's fixed data goes to the GPU once, and the background only when the light moves on to the next time of day.
-* **It only wakes when it draws.** One timer draws every display, so a frame is one wakeup however many displays there are, and it stops altogether while nothing is visible. Places and times of day are built on a background queue at utility priority, so macOS can keep the work on the efficiency cores.
+* **Little to upload.** A beach's fixed data goes to the GPU once, and the background only when the light moves on to the next time of day.
+* **It only wakes when it draws.** One timer draws every display, so a frame is one wakeup however many displays there are, and it stops altogether while nothing is visible. Beaches and times of day are built on a background queue at utility priority, so macOS can keep the work on the efficiency cores.
 * **It sleeps when nobody can see it.** It pauses when your displays sleep, the screen locks, or a fullscreen app covers the desktop. In Low Power Mode it drops to 6 frames a second, and it slows down when the Mac runs hot. The **On battery** menu can slow it down or pause it if you'd rather save more.
 
 Each display runs its own scene.
@@ -132,12 +132,12 @@ Weather is drawn before the time-of-day light, so fog turns orange at sunset, an
 
 ## How it works
 
-* **A seed is a place.** The shoreline, rocks, villages, trees, props, boats and wildlife all come from one seeded random sequence, kept separate from the light and weather, so a place looks the same at every hour and in every weather. The generator keeps to exact arithmetic (`Engine/Numbers.swift`), so a seed gives the same place on every Mac.
+* **A seed is a beach.** The shoreline, rocks, villages, trees, props, boats and wildlife all come from one seeded random sequence, kept separate from the light and weather, so a beach looks the same at every hour and in every weather. The generator keeps to exact arithmetic (`Engine/Numbers.swift`), so a seed gives the same beach on every Mac.
 * **Sharp pixels at any size.** Art is drawn on a grid of screen ÷ pixel-size pixels and enlarged by a whole number, centred. Rocks, water depth and surf grow with the canvas, while people and boats keep their pixel size, so a bigger screen shows more coast rather than bigger blocks.
-* **Everything has its own space.** Whatever stays put or wanders a little (a moored boat, a swimmer, a turtle, a seal) gets a spot where everything it can reach is clear. Whatever crosses the whole scene (a boat under way, a whale and her calf, a dolphin pod, a beach walker) gets a course of its own, worked out once for the place, that swings out around everything already there and every course before it, so courses never cross, whatever the speeds (`Engine/SceneSpace.swift`). Cars and strollers move on the real roads and footpaths, and only one at a time goes through any place where two of them could touch (`Engine/SceneTraffic.swift`).
+* **Everything has its own space.** Whatever stays put or wanders a little (a moored boat, a swimmer, a turtle, a seal) gets a spot where everything it can reach is clear. Whatever crosses the whole scene (a boat under way, a whale and her calf, a dolphin pod, a beach walker) gets a course of its own, worked out once for the beach, that swings out around everything already there and every course before it, so courses never cross, whatever the speeds (`Engine/SceneSpace.swift`). Cars and strollers move on the real roads and footpaths, and only one at a time goes through any place where two of them could touch (`Engine/SceneTraffic.swift`).
 * **Seven times of day, blended.** Each time of day (blue hour, sunrise, morning, midday, golden hour, sunset, night) has its own light for the sun and for the shade. As the hours pass the wallpaper blends between them, and builds the next one in the background before it's needed. Everything that casts a shadow is recorded with its height, so the shadows are redrawn for wherever the sun is, a few milliseconds each time it moves.
 
-To see a place without running the app, `tools/snapshot/run.sh` renders a frame of any coast with the app's own engine:
+To see a beach without running the app, `tools/snapshot/run.sh` renders a frame of any coast with the app's own engine:
 
 ```sh
 tools/snapshot/run.sh --coast waikiki --hour 16.5 --out waikiki.png
@@ -159,7 +159,7 @@ tools/physics/run.sh --coasts waikiki --hours 7-12 --step 0.5           # a real
 | | |
 |---|---|
 | `macos/Windward/main.swift` | the app: menu bar, settings, the wallpaper windows and the frame timer |
-| `macos/Windward/Engine/` | the engine: `Scene*.swift` builds a place and moves what's in it, `Live.swift` runs its day, `Engine.swift` drives a display and the GPU, and `Windward.metal` draws the pixels |
+| `macos/Windward/Engine/` | the engine: `Scene*.swift` builds a beach and moves what's in it, `Live.swift` runs its day, `Engine.swift` drives a display and the GPU, and `Windward.metal` draws the pixels |
 | `macos/Windward/Data/` | `coasts.json` (the coasts, times of day and weather) and `sites.json` (the real beaches' maps) |
 | `macos/build.sh`, `macos/Info.plist`, `macos/AppIcon.iconset` | the build |
 | `tools/beaches.json`, `tools/fetch_osm.py`, `tools/build_sites.py` | the real beaches' OpenStreetMap data (uv scripts) |

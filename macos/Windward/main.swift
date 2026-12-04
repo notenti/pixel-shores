@@ -45,7 +45,7 @@ enum Preview { case none, day, highlights }
 struct Settings {
     private static let d = UserDefaults.standard
     static var coast: String { get { d.string(forKey: "coast") ?? "auto" } set { d.set(newValue, forKey: "coast") } }
-    /// "daily" for a new place every day, otherwise a fixed number
+    /// "daily" for a new beach every day, otherwise a fixed number
     static var seed: String { get { d.string(forKey: "seed") ?? "daily" } set { d.set(newValue, forKey: "seed") } }
     static var weather: String { get { d.string(forKey: "weather") ?? "auto" } set { d.set(newValue, forKey: "weather") } }
     static var scale: Int { get { d.object(forKey: "scale") as? Int ?? 4 } set { d.set(newValue, forKey: "scale") } }
@@ -53,7 +53,7 @@ struct Settings {
     /// what to do on battery power: "slow", "pause" or "full"
     static var battery: String { get { d.string(forKey: "battery") ?? "full" } set { d.set(newValue, forKey: "battery") } }
     static var hud: Bool { get { d.bool(forKey: "hud") } set { d.set(newValue, forKey: "hud") } }
-    /// the coast and seed before the last change of place, for "Go back to the previous place"
+    /// the coast and seed before the last change of beach, for "Go back to the previous beach"
     static var previous: (coast: String, seed: String)? {
         get { d.string(forKey: "previousCoast").flatMap { c in d.string(forKey: "previousSeed").map { (c, $0) } } }
         set { d.set(newValue?.coast, forKey: "previousCoast"); d.set(newValue?.seed, forKey: "previousSeed") }
@@ -549,7 +549,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        // items say for themselves whether they're enabled ("Go back" needs a place to go back to)
+        // items say for themselves whether they're enabled ("Go back" needs a beach to go back to)
         menu.autoenablesItems = false
 
         // what's on the desktop now, and anything that stops it running as chosen
@@ -559,8 +559,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let note = runState().note { menu.addItem(label(note)) }
         menu.addItem(.separator())
 
-        // the place: which coast, and whether it changes each morning or stays
-        menu.addItem(header("Place"))
+        // the beach: which coast, and whether it changes each morning or stays
+        menu.addItem(header("Beach"))
         let coast = NSMenu()
         coast.addItem(coastItem("Any beach", "A different one of the \(COASTS.count)", symbol: "shuffle", id: "auto"))
         coast.addItem(.separator())
@@ -568,14 +568,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let coastTop = submenu("Coast", coast)
         coastTop.image = NSImage(systemSymbolName: "water.waves", accessibilityDescription: nil)
         menu.addItem(coastTop)
-        let daily = item("New place every day", #selector(setDaily(_:)), true, Settings.seed == "daily")
-        let keep = item("Keep this place", #selector(setDaily(_:)), false, Settings.seed != "daily")
+        let daily = item("New beach every day", #selector(setDaily(_:)), true, Settings.seed == "daily")
+        let keep = item("Keep this beach", #selector(setDaily(_:)), false, Settings.seed != "daily")
         menu.addItem(daily)
         menu.addItem(keep)
-        let shuffle = item("Shuffle to a new place", #selector(shuffle(_:)), nil, false)
+        let shuffle = item("Shuffle to a new beach", #selector(shuffle(_:)), nil, false)
         shuffle.image = NSImage(systemSymbolName: "shuffle", accessibilityDescription: nil)
         menu.addItem(shuffle)
-        let back = item("Go back to the previous place", #selector(goBack(_:)), nil, false)
+        let back = item("Go back to the previous beach", #selector(goBack(_:)), nil, false)
         back.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
         back.isEnabled = Settings.previous != nil
         menu.addItem(back)
@@ -602,7 +602,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let hud = item("Show conditions on the desktop", #selector(toggleHUD(_:)), nil, Settings.hud)
         hud.image = NSImage(systemSymbolName: "text.below.photo", accessibilityDescription: nil)
-        hud.toolTip = "The place, the light, weather, sunrise and sunset, the crowd and the tide, in the corner of the desktop"
+        hud.toolTip = "The beach, the light, weather, sunrise and sunset, the crowd and the tide, in the corner of the desktop"
         menu.addItem(hud)
         let pause = item(userPaused ? "Resume" : "Pause", #selector(togglePause(_:)), nil, false)
         pause.image = NSImage(systemSymbolName: userPaused ? "play" : "pause", accessibilityDescription: nil)
@@ -673,7 +673,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return String(year * 10000 + month * 100 + day)
     }
 
-    /// Change the place, remembering the one before so it can be brought back.
+    /// Change the beach, remembering the one before so it can be brought back.
     private func moveTo(coast: String, seed: String) {
         guard coast != Settings.coast || seed != Settings.seed else { return }
         Settings.previous = (Settings.coast, Settings.seed)
@@ -682,13 +682,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func pickCoast(_ s: NSMenuItem) { moveTo(coast: s.representedObject as? String ?? "auto", seed: Settings.seed) }
-    /// A one-off place: it stays until you shuffle again or turn "New place every day" back on.
+    /// A one-off beach: it stays until you shuffle again or turn "New beach every day" back on.
     @objc private func shuffle(_ s: NSMenuItem) { moveTo(coast: Settings.coast, seed: String(Int.random(in: 1...999_999))) }
     @objc private func goBack(_ s: NSMenuItem) {
         guard let p = Settings.previous else { return }
         moveTo(coast: p.coast, seed: p.seed)
     }
-    /// "New place every day" or "Keep this place" (today's, so nothing on the desktop changes).
+    /// "New beach every day" or "Keep this beach" (today's, so nothing on the desktop changes).
     @objc private func setDaily(_ s: NSMenuItem) {
         let daily = s.representedObject as? Bool ?? true
         guard daily != (Settings.seed == "daily") else { return }

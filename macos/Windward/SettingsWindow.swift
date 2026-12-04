@@ -186,7 +186,7 @@ final class WelcomeViewController: NSViewController {
             today.lineBreakMode = .byTruncatingTail
             views.append(today)
         }
-        let body = NSTextField(wrappingLabelWithString: "Windward lives here in the menu bar. Click the waves to pick a coast, change the weather or watch a whole day go by. A new place arrives every morning.")
+        let body = NSTextField(wrappingLabelWithString: "Windward lives here in the menu bar. Click the waves to pick a coast, change the weather or watch a whole day go by. A new beach arrives every morning.")
         body.preferredMaxLayoutWidth = width
         views.append(body)
 

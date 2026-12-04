@@ -1,10 +1,12 @@
 // Renders a frame of a coast to a PNG with the app's own engine, for the README's pictures and for a look
-// at a place without running the app.
+// at a beach without running the app.
 //
 //   tools/snapshot/run.sh --coast waikiki --hour 16.5 --out waikiki.png
 //   tools/snapshot/run.sh --coast pipeline --seed 12 --weather storm --hour 15 --size 864x559 --scale 2 --out storm.png
 //   tools/snapshot/run.sh --coast hanauma --hours 7:10:0.25 --out frames/   (one PNG per hour, 0000.png on)
 //   tools/snapshot/run.sh --coast maui --date 2026-12-24 --hour 22 --out full-moon.png   (a day other than today)
+//   tools/snapshot/run.sh --coast waikiki --hours 6:21.75:0.04 --step-ms 83 --settle 0 --out frames/   (a smooth day: one
+//     animation step per frame, so played at 12 fps everything moves at its real pace while the light runs on)
 //
 // --size is the art grid (a 16" MacBook Pro's screen is 864×559 at the app's standard pixel size),
 // --scale enlarges each art pixel to a block of that many pixels.
@@ -14,7 +16,7 @@ import Metal
 import ImageIO
 import UniformTypeIdentifiers
 
-var opt: [String: String] = ["coast": "auto", "seed": "1", "weather": "auto", "hour": "13", "size": "864x559", "scale": "1", "out": "snapshot.png", "settle": "3"]
+var opt: [String: String] = ["coast": "auto", "seed": "1", "weather": "auto", "hour": "13", "size": "864x559", "scale": "1", "out": "snapshot.png", "settle": "3", "step-ms": "100"]
 var args = CommandLine.arguments.dropFirst()
 let resources = URL(fileURLWithPath: args.popFirst() ?? ".")
 while let k = args.popFirst() {
@@ -47,9 +49,10 @@ Engine.queue.sync { engine.set(settings) }
 // draw for a few seconds of animation, leaving the engine's queue free so the times of day the light blends
 // between can finish building in the background
 var now = 0.0, frame: Engine.Frame?
+let stepMs = Double(opt["step-ms"]!) ?? 100
 func draw(_ seconds: Double) {
-    for _ in 0..<max(1, Int(seconds * 10)) {
-        now += 100
+    for _ in 0..<max(1, Int(seconds * 1000 / stepMs)) {
+        now += stepMs
         frame = Engine.queue.sync { _ = engine.work(budgetMs: 12); return engine.frame(nowMs: now, wantHud: true, into: tex) }
         Thread.sleep(forTimeInterval: 0.05)
     }
@@ -75,6 +78,6 @@ func save(_ path: String) {
 let settle = Double(opt["settle"]!) ?? 3
 for (n, h) in hours.enumerated() {
     Engine.queue.sync { engine.set(["hour": h]) }
-    draw(n == 0 ? settle : min(settle, 0.6))
+    draw(n == 0 ? max(settle, 3) : min(settle, 0.6))
     save(opt["hours"] == nil ? opt["out"]! : (opt["out"]! as NSString).appendingPathComponent(String(format: "%04d.png", n)))
 }
