@@ -650,8 +650,12 @@ function load(id,myGen){
   // a stand-in while the day loads: the beach's preview
   const pre=new Image();pre.src=`previews/${id}.png`;pre.onload=()=>{if(myGen===gen&&!ready)drawCover(pre)};
   vid.onloadeddata=()=>{if(myGen!==gen)return;ready=true;vid.currentTime=pos*vid.duration;if(playing)vid.play().catch(()=>setPlaying(false))};
-  vid.src=`worlds/${id}.mp4`;vid.load();
+  // The whole day (~5 MB) comes down first and plays from memory, so seeking works at once: the host
+  // answers range requests with the full file, and a streamed video can't seek past what it has.
+  fetch(`worlds/${id}.mp4`).then(r=>{if(!r.ok)throw r.status;return r.blob()}).then(b=>{if(myGen!==gen)return;
+    if(vidURL)URL.revokeObjectURL(vidURL);vidURL=URL.createObjectURL(b);vid.src=vidURL;vid.load()}).catch(()=>{});
 }
+let vidURL=null;
 function drawCover(src){ // fill the 640×400 canvas
   const sw=src.videoWidth||src.naturalWidth||src.width, sh=src.videoHeight||src.naturalHeight||src.height;
   const s=Math.max(640/sw,400/sh);const dw=sw*s,dh=sh*s;
