@@ -3,7 +3,8 @@
 //   surge           now and then a bigger wave runs much further up the sand, soaking a towel or two, and a
 //                   pair of flip-flops floats off as it goes back
 //   gust            the wind takes an empty towel down the beach; its owner runs out of the sea after it, brings
-//                   it back, lays it out again and goes back in
+//                   it back, lays it out again and goes back in. Or it takes someone's umbrella: they jump up,
+//                   chase it down the sand, bring it back and put it up again
 //   squall          a shower blows through: the sky darkens, it pours for a minute or two, and it passes
 //   honu            a green sea turtle swims in, hauls itself up the sand to bask a while, and goes back
 //   rescue          the lifeguard runs down with a rescue board to a swimmer in trouble and brings them in
@@ -23,7 +24,8 @@ extension Happenings {
     static func allKinds() -> [Kind] {
         [
             Kind(name: "surge", gap: (180, 480), big: true, weight: { h in h.daytime && h.s.B["surf"].num ?? 0 > 0 ? 0.25 : 0 }, make: Surge.make),
-            Kind(name: "gust", gap: (240, 720), big: false, weight: { h in h.daytime && h.now.crowd > 0.2 ? 0.6 * h.now.wind : 0 }, make: Gust.make),
+            Kind(name: "gust", gap: (240, 720), big: false, weight: { h in h.daytime && h.now.crowd > 0.2 ? 0.6 * h.now.wind : 0 },
+                 make: { h in (h.R() < 0.6 ? Blowaway.make(h) : nil) ?? Gust.make(h) }),
             Kind(name: "squall", gap: (2400, 6000), big: true, weight: { h in h.daytime && h.rainy && h.now.rain < 0.05 && h.now.fog < 0.1 ? 0.12 : 0 }, make: Squall.make),
             Kind(name: "honu", gap: (900, 2400), big: false, weight: { h in h.turtles && h.now.lights < 0.6 ? 0.2 : 0 }, make: Honu.make),
             Kind(name: "rescue", gap: (900, 2700), big: true, weight: { h in h.daytime && h.s.lifeguard != nil && h.now.crowd > 0.3 ? 0.15 : 0 }, make: Rescue.make),
@@ -137,7 +139,19 @@ final class Surge: Happening {
         return nil
     }
     override var describe: String { String(format: "at (%.0f, %.0f), %.0f wide", (x0 + x1) / 2, h.s.shoreAt((x0 + x1) / 2), x1 - x0) }
-    override func step(_ n: Happenings.Now) -> Bool { since += n.dt; return since < Surge.RISE + Surge.HOLD + Surge.FALL + Surge.DRY }
+    override func step(_ n: Happenings.Now) -> Bool {
+        let was = since
+        since += n.dt
+        // at its height: whoever's towel it ran up over finds it soaked
+        if was < Surge.RISE && since >= Surge.RISE {
+            let c = h.now.crowd
+            for (k, tw) in h.s.towelsLive.enumerated() where h.towelOut(k, c) && tw.x + 4 >= x0 && tw.x <= x1 {
+                let x = Colour.clamp(tw.x + 2, x0, x1)
+                if h.s.shoreAt(x) + reachAt(x) >= tw.y { h.log(k, "a big wave ran up the sand and soaked their towel") }
+            }
+        }
+        return since < Surge.RISE + Surge.HOLD + Surge.FALL + Surge.DRY
+    }
 
     /// Is its water running up over p just now (as far up as it gets, while it's at its height)?
     func over(_ p: P2) -> Bool {
@@ -312,12 +326,145 @@ final class Gust: Happening {
     }
 }
 
+// MARK: - the wind takes an umbrella
+
+final class Blowaway: Happening {
+    let k: Int, tw: Towel, u: Umbrella, before: UInt8
+    let flight: PathLine, land: P2, chase: PathLine, back: PathLine, stand: P2
+    enum Phase { case fly, fetch, plant, done }
+    private var phase = Phase.fly
+    private var carrying = false, open = 0.0
+
+    private init(_ h: Happenings, _ k: Int, _ flight: PathLine, _ chase: PathLine, _ back: PathLine, _ stand: P2) {
+        self.k = k; tw = h.s.towelsLive[k]; u = tw.umb!; before = h.mode[k]
+        self.flight = flight; land = flight.pts[flight.pts.count - 1]; self.chase = chase; self.back = back; self.stand = stand
+        super.init(h)
+        party = [Happening.look([tw.r[3], tw.r[1], tw.r[2]])]
+    }
+
+    /// someone lying under their umbrella, room downwind for it to roll to, and a way for them after it and back
+    static func make(_ h: Happenings) -> Happening? {
+        let s = h.s, c = h.now.crowd
+        let under = s.towelsLive.indices.filter { k in
+            let tw = s.towelsLive[k], m = h.mode[k]
+            return tw.umb != nil && h.towelOut(k, c) && !h.claimed.contains(k) && !h.gearBusy.contains(k) && !h.goingHome.contains(k)
+                && (tw.r[0] < 0.8 || h.lounging.contains(k)) && m != 3
+        }
+        guard !under.isEmpty else { return nil }
+        let k = under[Int((h.R() * Double(under.count)).rounded(.down))], tw = s.towelsLive[k], u = tw.umb!
+        // downwind across the sand, coming down somewhere clear (a few goes at finding where)
+        let from = P2(u.cx, u.cy)
+        var found: [P2]? = nil
+        tries: for _ in 0..<6 {
+            let dir: Double = h.R() < 0.5 ? -1 : 1, dist = h.range(24, 40), drift = h.range(-4, 4)
+            let to = P2(from.x + dir * dist, from.y + drift)
+            guard h.clearBox(to.x - 3, to.y - 3, 7, 7, kinds: [1], walkers: false) else { continue }
+            var pts: [P2] = []
+            for j in 0...Int(dist) {
+                let p = P2(from.x + dir * Double(j), from.y + drift * Double(j) / dist)
+                if s.T[h.cell(p)] != 1 { continue tries }
+                pts.append(p)
+            }
+            found = pts; break
+        }
+        guard let pts = found, let to = pts.last else { return nil }
+        // (their place is the towel and the umbrella's patch beside it; they stand by the pole to put it up
+        // again, as when they first came)
+        let rect = Rect(x: u.cx - u.r, y: u.cy - u.r, w: u.r * 2 + 3, h: max(u.r * 2 + 1, u.r + 9)), stand = P2(u.cx + 1, u.cy + 2)
+        guard let chase = h.route(from: [h.cell(P2(tw.x + 2, tw.y + 1))], cost: { h.walkCost($0, rect) }, goal: { $0 == h.cell(to) }, limit: 400),
+              let back = h.route(from: [h.cell(to)], cost: { h.walkCost($0, rect) }, goal: { $0 == h.cell(stand) }, limit: 400) else { return nil }
+        return Blowaway(h, k, h.path(pts, reach: 1), h.path(chase.map(h.pt)), h.path(back.map(h.pt)), stand)
+    }
+    override var describe: String { String(format: "the umbrella of towel %d at (%.0f, %.0f) to (%.0f, %.0f)", k, u.cx, u.cy, land.x, land.y) }
+    override func footprint() -> [P2] { along([flight, chase, back]) + [stand] }
+    override func begin() {
+        // up off the towel and after it
+        h.claimed.insert(k); h.gearBusy.insert(k); h.mode[k] = 3
+        legs = [Leg(who: 0, pl: chase, s: 0, v: h.range(4.2, 5.2))]
+        h.log(k, "the wind took their umbrella down the beach")
+    }
+
+    override func step(_ n: Happenings.Now) -> Bool {
+        since += n.dt
+        switch phase {
+        case .fly:
+            _ = moveLegs(n)
+            if since > 4 { phase = .fetch }
+        case .fetch:
+            if moveLegs(n) {
+                if carrying { phase = .plant; since = 0 }
+                else { carrying = true; legs = [Leg(who: 0, pl: back, s: 0, v: h.range(3, 3.6))] }
+            }
+        case .plant:
+            open = min(1, open + n.dt / h.span(2.5))
+            if open >= 1 {
+                // back under it
+                h.mode[k] = before; h.claimed.remove(k); h.gearBusy.remove(k)
+                h.log(k, "they caught it, brought it back and put it up again")
+                phase = .done; return false
+            }
+        case .done: return false
+        }
+        return true
+    }
+
+    override func giveUp() -> Bool {
+        h.mode[k] = before; h.claimed.remove(k); h.gearBusy.remove(k)
+        h.noteSpot("umbrella of towel \(k) back", "stuck")
+        return true
+    }
+
+    override func figures() -> [Figure] {
+        switch phase {
+        case .fly, .fetch:
+            var out = legFigures()
+            if carrying { for i in out.indices { out[i].pole = u.fab[0] } }
+            return out
+        case .plant: return [Figure(p: stand, who: 0, leg: -1, moving: false, alpha: 1, carry: nil)]
+        case .done: return []
+        }
+    }
+
+    override func draw(_ t: Double, _ pen: Pens) {
+        let sv = h.now.sv, amt = h.now.amt
+        // whatever else they brought stays where it was
+        var rest = tw; rest.umb = nil
+        pen.free()
+        Outing.gear(rest, 1, sv, amt, pen.towel, above: pen.plot)
+        var only = tw; only.chair = nil; only.board = nil
+        switch phase {
+        case .fly:
+            // bowling along on its rim, spinning, hopping, its shadow on the sand
+            let w = min(1, since / 4), p = pathAt(flight, flight.L * (1 - (1 - w) * (1 - w))).p
+            let hop = abs(sin(since * 2.6)) * 3 * (1 - w), spin = since * 9
+            for dx in -2...2 { pen.towel(p.x + Double(dx), p.y + 2, Colour.SHADOW, 0.25) }
+            for dy in -2...2 { for dx in -3...3 where dx * dx + dy * dy * 2 <= 9 {
+                let seg = Int((Num.mod(atan2(Double(dy), Double(dx)) + spin, 6.283) / 6.283 * 6).rounded(.down)) % 2
+                pen.plot(p.x + Double(dx), p.y - hop + Double(dy), seg == 0 ? u.fab[0] : u.fab[1], 1)
+            } }
+        case .fetch:
+            // tipped over on the sand where it came down, till it's picked up
+            if !carrying {
+                for dx in -3...3 { pen.plot(land.x + Double(dx), land.y, abs(dx) % 2 == 0 ? u.fab[0] : u.fab[1], 1) }
+                for dx in -2...2 { pen.plot(land.x + Double(dx), land.y - 1, Colour.mix(dx % 2 == 0 ? u.fab[1] : u.fab[0], Colour.BLACK, 0.12), 1) }
+                pen.plot(land.x + 4, land.y + 1, RGB(90, 70, 50), 1)
+            }
+        case .plant: Outing.gear(only, open, sv, amt, pen.towel, above: pen.plot)
+        default: break
+        }
+        pen.own("beachgoers")
+        super.draw(t, pen)
+    }
+}
+
 // MARK: - a passing shower
 
 final class Squall: Happening {
     let up = 45.0, hold: Double, down = 60.0
     override var big: Bool { true }
     override init(_ h: Happenings) { hold = h.span(h.range(70, 160)); super.init(h) }
+    /// (as the sky darkens, those who'd rather not sit it out pack up)
+    override func begin() { h.showerComing() }
     static func make(_ h: Happenings) -> Happening? { Squall(h) }
     override var describe: String { String(format: "for %.0f s", up + hold + down) }
     override func step(_ n: Happenings.Now) -> Bool { since += n.dt; return since < up + hold + down }
@@ -670,6 +817,8 @@ final class Sandcastle: Happening {
         for xi in Array(stride(from: Int(W * 0.06), to: Int(W * 0.94), by: 2)).shuffledBy(h) {
             // (from the water's edge furthest up the sand across its width: the shore is ragged)
             let x = Double(xi), sy = h.shoreMax(x - 9, x + 5)
+            // (well away from any other castle: the walkers' ways bend round each, and one bend at a time is plenty)
+            if h.outings.contains(where: { ($0 as? Sandcastle).map { abs($0.c.x - x) < 30 } ?? false }) { continue }
             // the castle (and a pixel round it), and where the child kneels beside it, some way up from the water:
             // where nobody's way crosses it if there's such a place, else where the walkers' ways can bend round it
             // (and above where the swash runs up to just now: the tide may come up to it later, but not straight away)
@@ -695,14 +844,20 @@ final class Sandcastle: Happening {
             }
             // home: the nearest towel that's out, or else off the edge of the scene
             var best: (Int, Double)? = nil
-            for (k, tw) in s.towelsLive.enumerated() where (h.mode[k] >= 2 || (h.mode[k] == 0 && tw.vis <= crowd)) && !h.claimed.contains(k) {
+            for (k, tw) in s.towelsLive.enumerated() where (h.mode[k] >= 2 || (h.mode[k] == 0 && tw.vis <= crowd)) && !h.claimed.contains(k) && h.plan(k).kid && !h.goingHome.contains(k) {
                 let d = Num.hypot(tw.x + 2 - x, tw.y + 5 - y)
                 if d < 110 && d < (best?.1 ?? 1e9) { best = (k, d) }
             }
             var way: [Int]? = nil
             if let (k, _) = best {
                 let tw = s.towelsLive[k], rect = Rect(x: tw.x, y: tw.y, w: 5, h: 11)
-                way = h.route(from: [h.cell(P2(tw.x + 2, tw.y + 10))], cost: { h.walkCost($0, rect) }, goal: { $0 == h.cell(kneel) }, limit: 300)
+                // (round the castle's patch, not across it: they'll walk back this way once it's built)
+                let W = s.W
+                way = h.route(from: [h.cell(P2(tw.x + 2, tw.y + 10))], cost: { i in
+                    let px = Double(i % W), py = Double(i / W)
+                    if px >= x - 5 && px <= x + 5 && py >= y - 4 && py <= y + 2 { return nil }
+                    return h.walkCost(i, rect)
+                }, goal: { $0 == h.cell(kneel) }, limit: 300)
             }
             var made: Sandcastle? = nil
             if let w = way { made = Sandcastle(h, P2(x, y), h.path(w.map(h.pt)), h.path(w.reversed().map(h.pt)), best!.0) }
@@ -714,9 +869,16 @@ final class Sandcastle: Happening {
     override var describe: String { String(format: "at (%.0f, %.0f)", c.x, c.y) }
     /// the child's way down, and the whole patch the castle and the child take up (not just its middle: anyone
     /// passing must keep clear of all of it)
-    override func footprint() -> [P2] { along([comeWay]) + (foot?.cells ?? [c, c + P2(-7, 0)]) }
+    override func footprint() -> [P2] {
+        // (once the child's gone back, only the castle's own patch: nobody needs to keep off the way they came by)
+        let patch = foot?.cells ?? [c, c + P2(-7, 0)]
+        return childOut ? along([comeWay]) + patch : patch
+    }
     override func begin() {
-        if phase == .come { legs = [Leg(who: 0, pl: comeWay, s: -0.01, v: h.range(2.6, 3.2), hideBefore: true)] }
+        if phase == .come {
+            legs = [Leg(who: 0, pl: comeWay, s: -0.01, v: h.range(2.6, 3.2), hideBefore: true)]
+            if towel >= 0 { h.log(towel, "their child went down to build a sandcastle") }
+        }
     }
 
     /// the sea up over it: a bigger wave running up the sand, or the swash with the tide in
@@ -736,11 +898,19 @@ final class Sandcastle: Happening {
             stage = min(5, 1 + Int(since / buildFor * 5))
             let washed = seaHere
             if since > buildFor || washed { legs = [Leg(who: 0, pl: goWay, s: 0, v: h.range(2.6, 3.2), hideAfter: true)]; phase = washed ? .wash : .go; since = 0 }
-            if washed { Happenings.trace?(String(format: "%6.1f   (the sea took the castle %@ while it was being built)", h.now.t, describe)) }
-        case .go: if moveLegs(n) { phase = .stand; since = 0 }
+            if washed {
+                Happenings.trace?(String(format: "%6.1f   (the sea took the castle %@ while it was being built)", h.now.t, describe))
+                if towel >= 0 { h.log(towel, "a wave knocked their child's sandcastle down before it was done") }
+            }
+        case .go:
+            if moveLegs(n) {
+                phase = .stand; since = 0
+                if towel >= 0 { h.log(towel, "their child finished the sandcastle and came back") }
+            }
         case .stand:
             if seaHere || since > standFor {
                 Happenings.trace?(String(format: "%6.1f   (the sea took the castle %@ after %.0f s)", h.now.t, describe, since))
+                if towel >= 0 && h.stories[towel] != nil { h.log(towel, "the sea took their child's sandcastle") }
                 phase = .wash; since = 0
             }
         case .wash:

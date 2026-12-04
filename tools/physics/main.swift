@@ -10,6 +10,8 @@
 // it does on the wallpaper; it also reports how many people just appeared or vanished (everyone should
 // walk on and off).
 //
+// `--force gust` asks for that kind of happening every minute and a half, whatever the weather.
+//
 // It exits non-zero if anything overlapped.
 
 import Foundation
@@ -18,7 +20,7 @@ var opt: [String: String] = ["coasts": "all", "seeds": "1-3", "minutes": "10", "
 var args = CommandLine.arguments.dropFirst()
 let data = URL(fileURLWithPath: args.popFirst() ?? "macos/Windward/Data")
 while let k = args.popFirst() {
-    guard k.hasPrefix("--"), let v = args.popFirst() else { print("usage: physics <data> [--coasts a,b|all] [--seeds 1-3] [--minutes m] [--size WxH] [--step s] [--hour h] [--crowd cycle|0-1] [--hours h0-h1] [--trace 1]"); exit(1) }
+    guard k.hasPrefix("--"), let v = args.popFirst() else { print("usage: physics <data> [--coasts a,b|all] [--seeds 1-3] [--minutes m] [--size WxH] [--step s] [--hour h] [--crowd cycle|0-1] [--hours h0-h1] [--trace 1] [--force kind]"); exit(1) }
     opt[String(k.dropFirst(2))] = v
 }
 EngineData.directory = data
@@ -72,6 +74,8 @@ for coast in coasts {
                 let c = fixed ?? 0.55 + 0.45 * sin(t / 120 * 2 * Double.pi)
                 live.crowd = c; live.walkers = c; live.surfers = c
             }
+            // --force kind: ask for one of that kind of happening every minute and a half (for a look at it)
+            if let f = opt["force"], Int(t / 90) != Int((t - step) / 90) { Happenings.force = f }
             s.draw(t, live, gp)
             if let tr = s.traffic { for a in tr.agents where a.active { stillest = max(stillest, t - a.movedAt) } }
             t += step
