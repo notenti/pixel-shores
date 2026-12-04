@@ -10,6 +10,14 @@
 
 Windward draws a seaside from above, one pixel at a time, and keeps it alive on your desktop. The tide comes in, boats head out at dawn, the beach fills up by lunch, fog burns off, lights come on at dusk, and some Friday nights there are fireworks. Every beach is a real one: thirteen on Oʻahu and Maui, drawn from their OpenStreetMap layouts, with a different one every day if you like.
 
+## At a glance
+
+| | |
+|---|---|
+| **Runs on** | macOS 13 Ventura or later, Apple silicon and Intel (one universal app) |
+| **Install** | a download is coming soon at [windward.day](https://windward.day); for now, [build it](#get-it) in a minute |
+| **Battery** | pauses whenever nobody can see the desktop and drops to 6 frames a second in Low Power Mode. Settings → On battery can slow it to 4 frames a second or pause it |
+
 ## The Mac app
 
 **Windward.app** lives in the menu bar and runs the scene as your wallpaper, behind your desktop icons, on every display and every Space.
@@ -32,14 +40,16 @@ Windward draws a seaside from above, one pixel at a time, and keeps it alive on 
 
 **A download is coming soon** at [windward.day](https://windward.day) (macOS 13 or later). Until then, you can build it yourself.
 
-**Build it** on your Mac. It needs macOS 13 or later and Apple's command line tools (`xcode-select --install`):
+**Build it** on your Mac. It needs macOS 13 or later and Apple's command line tools (`xcode-select --install`), but not Xcode:
 
 ```sh
+git clone https://github.com/notenti/windward.git
+cd windward
 ./macos/build.sh
-open "dist/Windward.app"
+open dist/Windward.app
 ```
 
-You get one universal app for Apple silicon and Intel Macs.
+You get one universal app for Apple silicon and Intel Macs. To keep it, drag `dist/Windward.app` into Applications and turn on **Open at Login** in its Settings.
 
 ### The menu
 
@@ -64,31 +74,11 @@ The first time a shore is on your desktop, a note points at the water-waves icon
 | **On battery** | keep running (the default), slow down to 4 frames a second, or pause |
 | **Open at Login** | |
 
-### Performance
-
-The scene is drawn on a small grid (screen ÷ 4) and scaled up, so there's far less to draw than the full Retina resolution.
-
-| | MacBook Pro 16" wallpaper (864×559 art pixels) |
-|---|---|
-| One frame | about 0.3–0.7 ms of CPU for what moves, and 0.2–0.3 ms of GPU time for every pixel, on an M4 Max |
-| Energy impact | about 5 in Activity Monitor at 10 frames a second |
-| Memory | about 290 MB; about 160 MB of it is what macOS keeps for any process that uses the GPU on an M4 Max (less on smaller GPUs) |
-| A new beach | about a tenth of a second to build, in the background, while the old one keeps animating |
-
-It tries hard to stay out of your battery's way:
-
-* **The GPU draws every pixel.** The CPU only moves things: it writes the boats, people, animals and lights into sparse sprite layers the GPU reads directly, and a few dozen numbers for the light, tide and weather. One Metal compute kernel draws the water, foam, caustics, clouds, fog, light, glowing crests and palm crowns with those sprites in between, straight into a layer at one drawable pixel per art pixel. The window server scales it up with crisp pixels and matches its colours to the display.
-* **Little to upload.** A beach's fixed data goes to the GPU once, and the background only when the light moves on to the next time of day.
-* **It only wakes when it draws.** One timer draws every display, so a frame is one wakeup however many displays there are, and it stops altogether while nothing is visible. Beaches and times of day are built on a background queue at utility priority, so macOS can keep the work on the efficiency cores.
-* **It sleeps when nobody can see it.** It pauses when your displays sleep, the screen locks, or a fullscreen app covers the desktop. In Low Power Mode it drops to 6 frames a second, and it slows down when the Mac runs hot. The **On battery** menu can slow it down or pause it if you'd rather save more.
-
 Each display runs its own scene.
 
 macOS has no public API for animated third-party wallpapers. Like other live-wallpaper apps, Windward puts a click-through window just above the desktop picture and below your icons.
 
 ## Thirteen Hawaiian beaches
-
-![Thirteen Hawaiian beaches drawn from their real OpenStreetMap layouts](docs/hawaii.png)
 
 Windward draws thirteen real beaches on Oʻahu and Maui. Their coastline, sand, reef, roads, parking lots, buildings, pools and footpaths come from [OpenStreetMap](https://www.openstreetmap.org/copyright) (© OpenStreetMap contributors, ODbL), turned so the ocean is at the top. Cars drive the real roads with their headlights on after dark. Building windows light up at dusk, and towers throw shadows as long as they are tall.
 
