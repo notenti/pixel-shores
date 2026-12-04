@@ -109,6 +109,7 @@ final class Scene {
     /// the same for the surfers riding the waves (see latchRiders)
     var riderOn: [Bool] = []
     var cars: [Car] = [], strollers: [Stroller] = [], kites: [Kite] = [], volley: Volley? = nil, birds: [Bird] = []
+    let birdLooks = BirdLooks()
     var poolSwimmers: [PoolSwimmer] = [], diver: P2? = nil, rockTorches: [P2] = []
     /// street lamps along the roads and the promenade, lit after dark
     var streetLamps: [P2] = []
