@@ -17,7 +17,13 @@ let CARC: [RGB] = [RGB(236, 236, 232), RGB(30, 32, 38), RGB(170, 176, 184), RGB(
 struct SceneLight { var x, y: Double; var window = false; var on = true; var string = false }
 /// A road lane or a footpath as a polyline with its running length.
 struct PathLine { var pts: [P2]; var cum: [Double]; var L: Double; var kind = "" }
-struct Towel { var x, y: Double; var fab: [RGB]; var r: [Double]; var vis: Double }
+/// A beach umbrella someone brought: where its pole goes in, how big it opens, its fabric and how it's turned.
+struct Umbrella { var cx, cy, r: Double; var fab: [RGB]; var off: Double }
+/// A folding beach chair someone brought, set up beside their towel.
+struct Chair { var x, y: Double; var fab: [RGB] }
+/// A towel, and whatever its people bring with them (an umbrella, a chair): nothing on the sand but the
+/// fixtures is just there; it comes with someone, goes up when they've set out the towel, and goes home with them.
+struct Towel { var x, y: Double; var fab: [RGB]; var r: [Double]; var vis: Double; var umb: Umbrella? = nil; var chair: Chair? = nil }
 struct Basker { var x, y, ang, ph: Double; var fans: (RGB, RGB, RGB, RGB, RGB, Double)? }
 struct Camp { var x, y: Double; var ppl: [(RGB, RGB, RGB, Double)]; var cooler: RGB }
 struct Truck { var x, y: Double; var q: [(RGB, RGB, RGB, Double)] }

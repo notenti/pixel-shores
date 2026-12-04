@@ -7,6 +7,8 @@
 //   tools/snapshot/run.sh --coast maui --date 2026-12-24 --hour 22 --out full-moon.png   (a day other than today)
 //   tools/snapshot/run.sh --coast waikiki --hours 6:21.75:0.04 --step-ms 83 --settle 0 --out frames/   (a smooth day: one
 //     animation step per frame, so played at 12 fps everything moves at its real pace while the light runs on)
+//   tools/snapshot/run.sh --coast waikiki --hours 12:12.025:0.0000231481 --step-ms 83 --settle 0 --sleep-ms 2 --out frames/
+//     (90 seconds of the day at its real pace, light and all, at 12 fps)
 //
 // --size is the art grid (a 16" MacBook Pro's screen is 864×559 at the app's standard pixel size),
 // --scale enlarges each art pixel to a block of that many pixels.
@@ -16,7 +18,7 @@ import Metal
 import ImageIO
 import UniformTypeIdentifiers
 
-var opt: [String: String] = ["coast": "auto", "seed": "1", "weather": "auto", "hour": "13", "size": "864x559", "scale": "1", "out": "snapshot.png", "settle": "3", "step-ms": "100"]
+var opt: [String: String] = ["coast": "auto", "seed": "1", "weather": "auto", "hour": "13", "size": "864x559", "scale": "1", "out": "snapshot.png", "settle": "3", "step-ms": "100", "sleep-ms": "50"]
 var args = CommandLine.arguments.dropFirst()
 let resources = URL(fileURLWithPath: args.popFirst() ?? ".")
 while let k = args.popFirst() {
@@ -39,7 +41,7 @@ guard let engine = Engine.queue.sync(execute: { Engine(resources: resources) }) 
 let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: W, height: H, mipmapped: false)
 desc.usage = [.shaderWrite, .shaderRead]; desc.storageMode = .shared
 let tex = Shader.current!.device.makeTexture(descriptor: desc)!
-var settings: [String: Any] = ["W": W, "H": H, "coast": opt["coast"]!, "seed": opt["seed"]!, "weather": opt["weather"]!, "hour": hour, "speed": 1]
+var settings: [String: Any] = ["W": W, "H": H, "coast": opt["coast"]!, "seed": opt["seed"]!, "weather": opt["weather"]!, "hour": hour]
 if let d = opt["date"] {
     let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"
     guard let date = f.date(from: d + " 12:00") else { print("bad --date, want YYYY-MM-DD"); exit(1) }
@@ -50,11 +52,14 @@ Engine.queue.sync { engine.set(settings) }
 // between can finish building in the background
 var now = 0.0, frame: Engine.Frame?
 let stepMs = Double(opt["step-ms"]!) ?? 100
+// a pause after each step, so the times of day the light blends between can build in the background (once
+// they're built, a run of frames needs much less)
+let sleepMs = Double(opt["sleep-ms"]!) ?? 50
 func draw(_ seconds: Double) {
     for _ in 0..<max(1, Int(seconds * 1000 / stepMs)) {
         now += stepMs
         frame = Engine.queue.sync { _ = engine.work(budgetMs: 12); return engine.frame(nowMs: now, wantHud: true, into: tex) }
-        Thread.sleep(forTimeInterval: 0.05)
+        Thread.sleep(forTimeInterval: (now <= 3000 ? 50 : sleepMs) / 1000)
     }
 }
 func save(_ path: String) {
@@ -76,7 +81,11 @@ func save(_ path: String) {
     print("\(url.path): \(frame?.hud?.replacingOccurrences(of: "\n", with: " · ") ?? "")")
 }
 let settle = Double(opt["settle"]!) ?? 3
+// --trace 1 prints each happening as it starts and ends, with the frame it's in
+var frameNo = 0
+if opt["trace"] == "1" { Happenings.trace = { print(String(format: "frame %04d  ", frameNo) + $0) } }
 for (n, h) in hours.enumerated() {
+    frameNo = n
     Engine.queue.sync { engine.set(["hour": h]) }
     draw(n == 0 ? max(settle, 3) : min(settle, 0.6))
     save(opt["hours"] == nil ? opt["out"]! : (opt["out"]! as NSString).appendingPathComponent(String(format: "%04d.png", n)))

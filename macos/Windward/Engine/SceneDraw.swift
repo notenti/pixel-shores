@@ -158,6 +158,13 @@ extension Scene {
                 let sk = SKIN[Int((tw.r[1] * Double(SKIN.count)).rounded(.down))], suit = CLOTH[Int((tw.r[2] * Double(CLOTH.count)).rounded(.down))]
                 stamp(Scene.LYING, tw.x, tw.y + 1, ["H": HAIR[Int((tw.r[3] * Double(HAIR.count)).rounded(.down))], "K": sk, "U": tw.r[3] < 0.5 ? suit : sk, "B": suit], set)
             }
+            // the umbrella and chair they brought, up (unless their people are putting them up or taking them down)
+            if (tw.umb != nil || tw.chair != nil) && !(hp?.gearBusy.contains(k) ?? false) {
+                func into(_ l: SpriteLayer) -> (Double, Double, RGB, Double) -> Void {
+                    { x, y, c, a in let X = Num.round(x), Y = Num.round(y); if X >= 0 && Y >= 0 && X < Wd && Y < Hd { l.put(Int(Y) * self.W + Int(X), c, a) } }
+                }
+                Outing.gear(tw, 1, P2(SVd.x, SVd.y), AMT, into(gp.towels), above: into(gp.under))
+            }
         }
         var LAY = gp.under
         func note(_ i: Int, _ c: RGB) {

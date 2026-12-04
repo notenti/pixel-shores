@@ -4,3 +4,5 @@ dist/
 build/
 osm/
 .cloudflare/
+# the beaches' hourly clips: rebuilt by tools/site/build.sh, deployed from here (too big for git)
+site/worlds/

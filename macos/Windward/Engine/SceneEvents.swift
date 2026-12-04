@@ -15,7 +15,7 @@
 // rises past a towel, the towel stays away until its people have come and set it out, and when it falls below
 // one, it stays out until they've packed up and gone (see `latch` and `flow`). So the beach fills through the
 // morning as people arrive, a few at a time, and empties in the evening as they head home. Only when the
-// clock races ahead faster than anyone could walk (a day played in two minutes) does the rest of the crowd
+// clock races ahead faster than anyone could walk (skipping through the quiet stretches of the highlights) does the rest of the crowd
 // simply come and go.
 //
 // Like everything else, they keep out of each other's way: a way is found round whatever's put down on the
@@ -79,6 +79,8 @@ final class Happenings {
     var mode: [UInt8]
     /// towels a happening is busy with
     var claimed = Set<Int>()
+    /// towels whose umbrella and chair their people are putting up or taking down (drawn by their Outing)
+    var gearBusy = Set<Int>()
     /// traffic cars taken off the road (parked, or pulling in or out)
     private(set) var held = Set<Int>()
     /// cars parked at the kerb by the people who came in them
@@ -100,7 +102,7 @@ final class Happenings {
     /// towels whose people came (or went) a little ahead of the crowd, to spread out the morning's arrivals
     /// and the evening's going home: left as they are until the crowd catches up (or a while has passed)
     private var earlyUntil: [Int: Double] = [:]
-    /// how fast the clock runs against real time, smoothed (a day played in two minutes runs at 720)
+    /// how fast the clock runs against real time, smoothed (the highlights skip quiet stretches at 240)
     private var lastHour = -1.0, clockRate = 1.0
     /// the clock is racing on faster than anyone could walk: the crowd just comes and goes
     /// at most this many towels' people coming or going at once; any more waiting than this just come or go
@@ -313,7 +315,7 @@ final class Happenings {
 
     private func reset() {
         for p in parked { held.remove(p.agent); block(Happenings.carCells(p.x, p.y, p.ux, p.uy), false) }
-        parked = []; claimed = []
+        parked = []; claimed = []; gearBusy = []
         for k in mode.indices { mode[k] = 0 }
     }
 
@@ -1094,7 +1096,9 @@ struct Leg { var who: Int; var pl: PathLine; var s: Double; var v: Double; var s
 
 /// Someone to be drawn, and how: where, which of the party, walking or not, how far out of the sea, what
 /// they're carrying, and whether they're a child.
-struct Figure { var p: P2; var who: Int; var leg: Int; var moving: Bool; var alpha: Double; var carry: RGB?; var small = false; var board: RGB? = nil }
+struct Figure { var p: P2; var who: Int; var leg: Int; var moving: Bool; var alpha: Double; var carry: RGB?; var small = false; var board: RGB? = nil
+    /// a furled umbrella over their shoulder
+    var pole: RGB? = nil }
 
 /// A thing that happens: the director starts it, steps it along each frame and draws it, until it's over.
 class Happening {
@@ -1240,6 +1244,7 @@ class Happening {
             }
             pen.plot(x, y - 1, b.hair, 1); pen.plot(x - 1, y, b.skin, 1); pen.plot(x, y, b.shirt, 1); pen.plot(x + 1, y, f.carry ?? b.skin, 1)
             pen.plot(x + (f.moving ? (st ? -0.5 : 0.5) : 0), y + 1, b.skin, 1)
+            if let c = f.pole { pen.plot(x - 1, y - 1, Colour.mix(c, Colour.BLACK, 0.15), 1); pen.plot(x - 2, y - 2, c, 1); pen.plot(x - 3, y - 3, RGB(90, 70, 50), 1) }
         }
     }
 
@@ -1256,13 +1261,17 @@ final class Outing: Happening {
     /// the first of the party is lying on the towel (or will be, once it's out)
     var lying = false
 
-    enum Phase { case waitCar, drive, walk, unroll, swim, emerge, rollUp, walkOut, getIn, driveOut, done }
+    enum Phase { case waitCar, drive, walk, unroll, setUp, swim, emerge, takeDown, rollUp, walkOut, getIn, driveOut, done }
     private(set) var phase: Phase = .walk
     /// the ways to come by: into the sea from each one's place on the towel, or back to the car, or off the edge
     private var seaWays: [Int: PathLine] = [:]
     private var way: PathLine? = nil
     /// how many of the towel's rows are out, while it's being rolled out or up
     private var rows = 0.0
+    /// how far up their umbrella and chair are (0 furled and folded, 1 up), while they're put up or taken down
+    private var open = 0.0
+    /// they bring an umbrella or a chair, which goes up once the towel's out and comes down before it's rolled up
+    var hasGear: Bool { tw.umb != nil || tw.chair != nil }
     /// those of the party who swim out to become (or come back in from being) one of the swimmers in the sea
     private var dips: [Int: Bather] = [:]
 
@@ -1284,7 +1293,7 @@ final class Outing: Happening {
         super.init(h)
         party = Outing.party(h, k)
     }
-    override var describe: String { String(format: "towel %d at (%.0f, %.0f) (%@, party of %d)", k, tw.x, tw.y, byCar ? "by car" : "on foot", party.count) }
+    override var describe: String { String(format: "towel %d at (%.0f, %.0f) (%@, party of %d%@)", k, tw.x, tw.y, byCar ? "by car" : "on foot", party.count, (tw.umb != nil ? ", umbrella" : "") + (tw.chair != nil ? ", chair" : "")) }
 
     /// whoever lies on towel k looks as its sunbather does; someone may have come with them
     static func party(_ h: Happenings, _ k: Int) -> [Beachgoer] {
@@ -1349,9 +1358,10 @@ final class Outing: Happening {
         return o
     }
 
-    /// it's on: the towel is theirs
+    /// it's on: the towel is theirs (and whatever they brought with it)
     override func begin() {
         h.claimed.insert(k)
+        if hasGear { h.gearBusy.insert(k); open = arriving ? 0 : 1 }
         for b in dips.values { h.bathBusy.insert(b); if !arriving { h.bathOn[b.kind.rawValue][b.i] = false } }
         if arriving && inland { h.lounging.insert(k) }
         if arriving { h.mode[k] = 1; if let way { legs = walkers(way, hideBefore: true, hideAfter: false) } }
@@ -1418,6 +1428,14 @@ final class Outing: Happening {
     }
 
     private func startRollUp() { h.mode[k] = 1; h.lounging.remove(k); rows = 11; phase = .rollUp; since = 0 }
+    /// the towel (and whatever they brought) is set out: whoever's sunbathing lies down, the others go in
+    private func startSwim() {
+        h.mode[k] = 2
+        legs = swimmers.enumerated().compactMap { n, w in
+            seaWays[w].map { Leg(who: w, pl: $0, s: -Double(n) * 1.5, v: h.range(2.8, 3.4), seaEnd: dips[w] == nil ? 6 : 0, hideAfter: true) }
+        }
+        phase = .swim; since = 0
+    }
 
     /// Stuck on the way: they're there (or gone) at once, and so is their car, if they're leaving in one.
     override func giveUp() -> Bool {
@@ -1460,19 +1478,25 @@ final class Outing: Happening {
         case .unroll:
             rows = min(11, rows + n.dt * 4.5)
             if rows >= 11 {
-                h.mode[k] = 2
-                legs = swimmers.enumerated().compactMap { n, w in
-                    seaWays[w].map { Leg(who: w, pl: $0, s: -Double(n) * 1.5, v: h.range(2.8, 3.4), seaEnd: dips[w] == nil ? 6 : 0, hideAfter: true) }
-                }
-                phase = .swim; since = 0
+                // the towel's out: up goes the umbrella, out the chair (nobody lies down till they're done)
+                if hasGear { h.mode[k] = 3; phase = .setUp; since = 0 } else { startSwim() }
             }
+        case .setUp:
+            open = min(1, open + n.dt / h.span(3))
+            if open >= 1 { startSwim() }
         case .swim:
             let done = moveLegs(n)
             // each one who's swum out to their place is one of the swimmers there now
             for L in legs where L.s >= L.pl.L { if let b = dips.removeValue(forKey: L.who) { h.bathOn[b.kind.rawValue][b.i] = true; h.bathBusy.remove(b) } }
             if done { return finish() }
         case .emerge:
-            if moveLegs(n) { startRollUp() }
+            if moveLegs(n) {
+                // everyone's back: down comes the umbrella, the chair's folded, then the towel's rolled up
+                if hasGear { h.mode[k] = 3; h.lounging.remove(k); phase = .takeDown; since = 0 } else { startRollUp() }
+            }
+        case .takeDown:
+            open = max(0, open - n.dt / h.span(2.5))
+            if open <= 0 { startRollUp() }
         case .rollUp:
             rows = max(0, rows - n.dt * 4.5)
             if rows <= 0, let way { legs = walkers(way, hideBefore: false, hideAfter: true); phase = .walkOut; since = 0 }
@@ -1511,7 +1535,7 @@ final class Outing: Happening {
         if aborted && arriving { h.mode[k] = 0 }
         else { h.mode[k] = arriving ? 2 : 1 }
         if aborted && agent >= 0 && h.holds(agent) && !h.parked.contains(where: { $0.agent == agent }) { h.release(agent) }
-        h.claimed.remove(k)
+        h.claimed.remove(k); h.gearBusy.remove(k)
         Happenings.trace?(String(format: "%6.1f %@ towel %d %@", h.now.t, arriving ? "arrived" : "left", k, aborted ? "(gave up)" : "done"))
         phase = .done
         return false
@@ -1524,9 +1548,15 @@ final class Outing: Happening {
         var out: [Figure] = []
         switch phase {
         case .walk, .swim, .emerge, .walkOut:
-            // carrying the towel rolled up, and a cool box
-            let carrying = phase == .walk || phase == .walkOut
-            out = legFigures(carry: { L in carrying ? (L.who == 0 ? self.tw.fab[0] : RGB(52, 128, 196)) : nil })
+            // carrying the towel rolled up, and a cool box or the folded chair; the umbrella furled over a
+            // shoulder (the last of them has it)
+            let carrying = phase == .walk || phase == .walkOut, chair = tw.chair?.fab[0], last = party.count - 1
+            out = legFigures(carry: { L in carrying ? (L.who == 0 ? self.tw.fab[0] : chair ?? RGB(52, 128, 196)) : nil })
+            if carrying, let u = tw.umb { for i in out.indices where out[i].who == last && out[i].alpha >= 1 { out[i].pole = u.fab[0] } }
+        case .setUp, .takeDown:
+            // one by the umbrella's pole (or the chair), the other at the head of the towel
+            let at = tw.umb.map { P2($0.cx + 1, $0.cy + 2) } ?? tw.chair.map { P2($0.x - 1, $0.y + 3) } ?? top
+            for w in party.indices { out.append(Figure(p: w == party.count - 1 ? at : top, who: w, leg: -1, moving: false, alpha: 1, carry: nil)) }
         case .unroll, .rollUp:
             for w in party.indices {
                 let p = (w == 1 || (arriving && party.count == 1)) ? rollEnd : top
@@ -1541,8 +1571,55 @@ final class Outing: Happening {
         pen.own("beachgoers")
         // the towel, as far as it's rolled out, and the roll
         if phase == .unroll || phase == .rollUp { Outing.towel(tw, rows, pen) }
+        // what they brought, from the moment the towel's out till it's rolled up again
+        if hasGear && [.setUp, .swim, .emerge, .takeDown].contains(phase) {
+            // (a canopy overhead is nothing anyone bumps into)
+            pen.free()
+            Outing.gear(tw, phase == .swim || phase == .emerge ? 1 : open, h.now.sv, h.now.amt, pen.towel, above: pen.plot)
+            pen.own("beachgoers")
+        }
         drawFigures(t, pen, figures())
         if let c = car { pen.own("car"); Happenings.car(c.x, c.y, c.ux, c.uy, carC, h.now.amt, pen.plot) }
+    }
+
+    /// What came with a towel, as far up as `open` (0 furled and folded, 1 up): the chair unfolds over the first
+    /// half, while the umbrella's pole goes in and its canopy opens over the whole of it; and their shadows.
+    /// The chair and the shadows go on the sand (`put`); the canopy over whoever's lying under it (`above`).
+    static func gear(_ tw: Towel, _ open: Double, _ sv: P2, _ amt: Double, _ put: (Double, Double, RGB, Double) -> Void,
+                     above: (Double, Double, RGB, Double) -> Void) {
+        let BLACK = Colour.BLACK, SHADOW = Colour.SHADOW, sh = 0.25 * amt / 0.4
+        if let c = tw.chair {
+            let rowsUp = Int((Colour.clamp(open * 2, 0, 1) * 8).rounded(.down))
+            if rowsUp > 0 {
+                // (the chair stands a little off the sand, so its shadow falls a little way off)
+                for yy in 0..<rowsUp { for xx in 0..<4 { put(c.x + Double(xx) + sv.x * 0.4, c.y + Double(yy) + sv.y * 0.4, SHADOW, sh) } }
+                for yy in 0..<rowsUp { for xx in 0..<4 {
+                    put(c.x + Double(xx), c.y + Double(yy), (xx == 0 || xx == 3) ? RGB(235, 235, 230) : (yy % 2 != 0 ? c.fab[0] : c.fab[1]), 1)
+                } }
+            }
+        }
+        if let u = tw.umb {
+            let pole = RGB(90, 70, 50)
+            if open < 0.2 { above(u.cx, u.cy, pole, 1); return }
+            // the canopy, opening out from the pole, with its shadow cast up on its pole's height
+            let r = max(1.5, u.r * Colour.clamp((open - 0.2) / 0.8, 0, 1))
+            var y = -r.rounded(.up)
+            while y <= r { var x = -r.rounded(.up); while x <= r { if x * x + y * y <= r * r { put(u.cx + x + sv.x * 0.8, u.cy + y + sv.y * 0.8, SHADOW, sh) }; x += 1 }; y += 1 }
+            y = -r.rounded(.up)
+            while y <= r {
+                var x = -r.rounded(.up)
+                while x <= r {
+                    defer { x += 1 }
+                    let d2 = x * x + y * y; if d2 > r * r { continue }
+                    let seg = (Num.mod(atan2(y, x) + u.off + 12.56, 6.283) / 6.283 * 8).rounded(.down)
+                    var c = Num.mod(seg, 2) != 0 ? u.fab[0] : u.fab[1]
+                    if d2 > (r - 1) * (r - 1) { c = Colour.mix(c, BLACK, 0.18) } else if x + y > r * 0.3 { c = Colour.mix(c, BLACK, 0.08) }
+                    above(u.cx + x, u.cy + y, c, 1)
+                }
+                y += 1
+            }
+            above(u.cx, u.cy, pole, 1)
+        }
     }
 
     /// a towel rolled out as far as `rows`, and the roll
