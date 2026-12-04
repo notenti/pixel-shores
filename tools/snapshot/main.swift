@@ -89,6 +89,8 @@ if opt["trace"] == "1" { Happenings.trace = { print(String(format: "frame %04d  
 for (n, h) in hours.enumerated() {
     frameNo = n
     Engine.queue.sync { engine.set(["hour": h]) }
+    // --force kind: ask for one of that kind of happening every minute and a half of animation (for a look at it)
+    if let f = opt["force"], Int(now / 90_000) != Int((now - stepMs) / 90_000) { Happenings.force = f }
     draw(n == 0 ? max(settle, 3) : min(settle, 0.6))
     save(opt["hours"] == nil ? opt["out"]! : (opt["out"]! as NSString).appendingPathComponent(String(format: "%04d.png", n)))
 }

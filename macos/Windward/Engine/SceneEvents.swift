@@ -79,6 +79,10 @@ final class Happenings {
     var mode: [UInt8]
     /// towels a happening is busy with
     var claimed = Set<Int>()
+    /// towels whose people have packed up early for the day (a shower came in), and don't come back
+    var goingHome = Set<Int>()
+    /// each party's day so far, as it'll be told when they go home: the time, and what happened
+    var stories: [Int: [String]] = [:]
     /// towels whose umbrella and chair their people are putting up or taking down (drawn by their Outing)
     var gearBusy = Set<Int>()
     /// traffic cars taken off the road (parked, or pulling in or out)
@@ -251,20 +255,27 @@ final class Happenings {
                 earlyUntil[k] = nil
             }
             // (a family whose child is down by the water building a castle waits for them to come back)
-            if mode[k] == 1 && tw[k].vis <= c { ins.append(k) } else if mode[k] >= 2 && tw[k].vis > c && !childOut(k) { outs.append(k) }
+            // (and those who've packed up early for the day go, and don't come back)
+            let home = goingHome.contains(k)
+            if mode[k] == 1 && tw[k].vis <= c && !home { ins.append(k) }
+            else if ((mode[k] >= 2 && tw[k].vis > c) || (home && towelOut(k, c))) && !childOut(k) { outs.append(k) }
         }
         ins.sort { tw[$0].vis < tw[$1].vis }
-        outs.sort { tw[$0].vis > tw[$1].vis }
+        // (those packing up early go first, ahead of the crowd's own, and never just vanish)
+        let homeOuts = outs.filter { goingHome.contains($0) }
+        outs = outs.filter { !goingHome.contains($0) }.sorted { tw[$0].vis > tw[$1].vis }
         // more waiting than could ever walk in (or out) in time, or the clock racing on: the rest of the crowd
         // just is there, or isn't
         let keep = racing ? 0 : flowBacklog
         for k in ins.dropFirst(keep) { popIn(k, racing ? "racing" : "backlog") }
         for k in outs.dropFirst(keep) { popOut(k, racing ? "racing" : "backlog") }
-        ins = Array(ins.prefix(keep)); outs = Array(outs.prefix(keep))
+        ins = Array(ins.prefix(keep)); outs = (racing ? [] : homeOuts) + Array(outs.prefix(keep))
+        if racing { for k in homeOuts { popOut(k, "racing") } }
         guard now.t >= nextTry, outings.filter({ $0 is Outing }).count < flowAtOnce else { return }
         // one party at a time sets off (finding their way is work): those longest overdue, on whichever side
         // has more waiting
-        var arriving = ins.count >= outs.count, early = false
+        // (those packing up early for a shower go first)
+        var arriving = ins.count >= outs.count && homeOuts.isEmpty, early = false
         var next = (arriving ? ins : outs).first(where: { blockedUntil[$0, default: 0] <= now.t })
         if next == nil && ins.isEmpty && outs.isEmpty && abs(now.trend) > 0.004 {
             // nobody waiting, and the beach filling up (or emptying): those the crowd will want in the next ten
@@ -313,6 +324,31 @@ final class Happenings {
         if let p = unpark(k) { held.remove(p.agent) }
     }
 
+    /// What towel k's people are like, which decides how their day goes: whether there's a child with them (who
+    /// may go down to build a sandcastle), and whether they sit out a shower (as anyone with an umbrella does)
+    /// or pack up and go. The same every day for the same towel.
+    struct Plan { var kid: Bool; var hardy: Bool }
+    func plan(_ k: Int) -> Plan {
+        let K = Double(k), sd = s.sd, tw = s.towelsLive[k]
+        return Plan(kid: Noise.hash2(K, 7, sd + 500) < 0.4, hardy: tw.umb != nil || Noise.hash2(K, 8, sd + 500) < 0.3)
+    }
+    /// Note something in towel k's people's day (see `stories`).
+    func log(_ k: Int, _ what: String) {
+        let h = now.hour, H = Int(h), M = Int((h - Double(H)) * 60)
+        stories[k, default: []].append(String(format: "%d:%02d %@", H, M, what))
+    }
+    /// Their day's over: tell it (for a look at what's happening), and forget it.
+    func tell(_ k: Int) {
+        if let st = stories.removeValue(forKey: k) { Happenings.trace?(String(format: "%6.1f   towel %d's day: ", now.t, k) + st.joined(separator: "; ")) }
+    }
+    /// A shower's coming in: those who'd rather not sit it out (no umbrella, and not the sort) pack up early.
+    func showerComing() {
+        let c = now.crowd
+        for k in mode.indices where towelOut(k, c) && !claimed.contains(k) && !plan(k).hardy && R() < 0.35 {
+            goingHome.insert(k); log(k, "saw the shower coming and packed up early")
+        }
+    }
+
     /// is a child of towel k's family down by the water with a castle (on their way, building, or coming back)?
     func childOut(_ k: Int) -> Bool { outings.contains { ($0 as? Sandcastle).map { $0.towel == k && $0.childOut } ?? false } }
 
@@ -341,7 +377,7 @@ final class Happenings {
 
     private func reset() {
         for p in parked { held.remove(p.agent); block(Happenings.carCells(p.x, p.y, p.ux, p.uy), false) }
-        parked = []; claimed = []; gearBusy = []
+        parked = []; claimed = []; gearBusy = []; goingHome = []; stories = [:]
         for k in mode.indices { mode[k] = 0 }
     }
 
@@ -416,6 +452,9 @@ final class Happenings {
     /// ways, keeping out of each other's way as they go (see `busy`): only where either stops for a while, at a
     /// towel or a car, must the other's way keep clear.)
     func meets(_ a: Happening, _ b: Happening) -> Bool {
+        // (something just standing there, a sandcastle, keeps everyone off its own patch already: nobody need
+        // wait for it)
+        if a.lingering || b.lingering { return false }
         func near(_ pa: [P2], _ pb: [P2]) -> Bool {
             for p in pa { for q in pb where abs(p.x - q.x) < 6 && abs(p.y - q.y) < 6 { return true } }
             return false
@@ -1582,6 +1621,12 @@ final class Outing: Happening {
         if aborted && agent >= 0 && h.holds(agent) && !h.parked.contains(where: { $0.agent == agent }) { h.release(agent) }
         h.claimed.remove(k); h.gearBusy.remove(k)
         Happenings.trace?(String(format: "%6.1f %@ towel %d %@", h.now.t, arriving ? "arrived" : "left", k, aborted ? "(gave up)" : "done"))
+        if !aborted {
+            if arriving {
+                let brought = [tw.umb != nil ? "an umbrella" : nil, tw.chair != nil ? "a chair" : nil, tw.board != nil ? "a surfboard" : nil].compactMap { $0 }
+                h.log(k, "came \(byCar ? "by car" : "on foot"), \(party.count == 1 ? "on their own" : "the \(party.count) of them")" + (brought.isEmpty ? "" : ", with " + brought.joined(separator: " and ")) + ", and settled in")
+            } else { h.log(k, "packed up and went home"); h.tell(k) }
+        }
         phase = .done
         return false
     }
