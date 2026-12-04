@@ -331,6 +331,8 @@ extension Scene {
                     for yy in 0..<3 { for xx in 0..<4 { bset(x + 8 + Double(xx), y + 9 + Double(yy), yy == 1 ? RGB(140, 100, 62) : RGB(118, 84, 52)) } }
                     var q: [(RGB, RGB, RGB, Double)] = []
                     for _ in 0..<4 { let a = pick(SKIN), b = pick(CLOTH), c2 = pick(HAIR), d = R(); q.append((a, b, c2, d)) }
+                    // (the first to come is at the front, and the queue grows back from there)
+                    q.sort { $0.3 < $1.3 }
                     trucks.append(Truck(x: x, y: y, q: q))
                     break
                 }
