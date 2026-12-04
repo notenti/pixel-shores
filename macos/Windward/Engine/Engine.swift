@@ -31,9 +31,9 @@ final class Engine: @unchecked Sendable {
     // MARK: - settings and the clock
 
     private var W = 0, H = 0, coast = "auto", seedSetting = "daily", weather = "auto", whales = true, fireworks = true
-    private var speed = 1.0, hour: Double? = nil, sunrise: Double? = nil, sunset: Double? = nil
+    private var hour: Double? = nil, sunrise: Double? = nil, sunset: Double? = nil
     private var clockReal = Date().timeIntervalSince1970, clockBase = Date().timeIntervalSince1970
-    private func clock() -> Date { reel ? Date(timeIntervalSince1970: reelClock) : Date(timeIntervalSince1970: clockBase + (Date().timeIntervalSince1970 - clockReal) * speed) }
+    private func clock() -> Date { reel ? Date(timeIntervalSince1970: reelClock) : Date(timeIntervalSince1970: clockBase + (Date().timeIntervalSince1970 - clockReal)) }
     /// The highlights of a day: from six in the morning to half past nine at night, the clock races on while
     /// nothing's happening (faster still in the dark) and runs at its real pace while something is, so each
     /// happening plays out in full; then round again.
@@ -79,7 +79,7 @@ final class Engine: @unchecked Sendable {
         if cur == nil { install(n); pending = nil } else { pending = n }
     }
 
-    /// Change settings: { W, H, coast, seed, weather, whales, fireworks, speed, hour, sunrise, sunset, date }.
+    /// Change settings: { W, H, coast, seed, weather, whales, fireworks, reel, hour, sunrise, sunset, date }.
     /// `date` (seconds since 1970) sets the clock to that moment, for checks and pictures.
     func set(_ s: [String: Any]) {
         var newScene = false
@@ -95,14 +95,6 @@ final class Engine: @unchecked Sendable {
         if s.keys.contains("sunrise") { sunrise = (s["sunrise"] as? NSNumber)?.doubleValue }
         if s.keys.contains("sunset") { sunset = (s["sunset"] as? NSNumber)?.doubleValue }
         if let v = s["fireworks"] as? Bool { fireworks = v; cur?.live.opts.fireworks = v; pending?.live.opts.fireworks = v }
-        if let v = (s["speed"] as? NSNumber)?.doubleValue {
-            let sp = max(1, v)
-            if sp != speed {
-                // fast-forward carries on from the scene's current time; back at normal speed, rejoin the real clock
-                let now = Date().timeIntervalSince1970
-                clockBase = sp > 1 ? clock().timeIntervalSince1970 : now; clockReal = now; speed = sp
-            }
-        }
         if let v = s["reel"] as? Bool, v != reel {
             reel = v; Happenings.reelMode = v
             if v { reelClock = reelStart() } else { let now = Date().timeIntervalSince1970; clockBase = now; clockReal = now }
@@ -138,14 +130,13 @@ final class Engine: @unchecked Sendable {
     private func hudText(_ i: LiveInfo) -> String {
         let tide = i.tide > 0.33 ? "High tide" : i.tide < -0.33 ? "Low tide" : "Mid tide"
         let crowd = i.crowd < 0.08 ? "Empty beach" : i.crowd < 0.35 ? "Quiet beach" : i.crowd < 0.7 ? "Busy beach" : "Packed beach"
-        // the menu bar already shows the time; the scene's own clock only matters while a day plays fast
-        let clock = speed > 1 || reel ? "\(Engine.clockText(i.hour))  ·  " : ""
+        // the menu bar already shows the time; the scene's own clock only matters while the highlights play
+        let clock = reel ? "\(Engine.clockText(i.hour))  ·  " : ""
         var lines = [
             "\(i.biomeName) · \(i.place)",
             "\(clock)\(Engine.lightName(i))  ·  \(i.weather)\(i.fireworks ? "  ·  Fireworks" : "")",
             "Sunrise \(Engine.clockText(i.sunrise))  ·  Sunset \(Engine.clockText(i.sunset))  ·  \(crowd)  ·  \(tide)",
         ]
-        if speed > 1 { lines.append("Playing a day in 2 minutes") }
         if reel { lines.append("Highlight: " + ((i.scene.happenings?.showing).flatMap { $0.isEmpty ? nil : $0 } ?? "waiting for the next one…")) }
         return lines.joined(separator: "\n")
     }
@@ -264,7 +255,7 @@ final class Engine: @unchecked Sendable {
         if let d = drawable { cb.present(d) }
         cb.commit()
         lastCommand = cb
-        return Frame(width: w, height: h, hud: wantHud || speed > 1 || reel ? hudText(info) : nil,
+        return Frame(width: w, height: h, hud: wantHud || reel ? hudText(info) : nil,
                      place: "\(info.biomeName) · \(info.place)",
                      conditions: "\(info.weather)  ·  \(Engine.lightName(info))  ·  Sunset \(Engine.clockText(info.sunset))",
                      reelLooped: reelLooped)

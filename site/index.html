@@ -117,17 +117,8 @@ h1{font:400 clamp(42px,5.6vw,84px)/.98 var(--serif);letter-spacing:-.022em;text-
 .winfo .where{margin-top:10px;font:400 14px/1 var(--pixel);letter-spacing:.04em;color:var(--sun)}
 .winfo p{margin-top:12px;font-size:clamp(14px,1.15vw,17px);line-height:1.5;color:var(--ink-dim);max-width:500px;text-shadow:0 1px 10px rgba(0,0,0,.7)}
 .day{position:absolute;left:var(--gutter);right:var(--gutter);bottom:clamp(22px,4.5vh,44px);display:flex;align-items:center;gap:16px}
-.play{width:40px;height:40px;flex:none;display:grid;place-items:center;background:var(--ink);color:#0b2440;border-radius:999px}
-.play svg{width:14px;height:14px;fill:currentColor}
-.clock{font:400 15px/1 var(--pixel);min-width:92px;letter-spacing:.03em}
-.track{position:relative;flex:1;height:40px;cursor:pointer;touch-action:none}
-.track .bar{position:absolute;left:0;right:0;top:19px;height:2px;background:rgba(255,255,255,.22)}
-.track .sky{position:absolute;left:0;right:0;top:17px;height:6px;opacity:.9;
-  background:linear-gradient(90deg,#1b2a55 0%,#e98b6d 7%,#ffd08a 13%,#8fd3ff 22%,#8fd3ff 66%,#ffc06b 72%,#ff7f5c 78%,#2a2f66 86%,#0b1430 100%);
-  -webkit-mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 4px 6px);mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 4px 6px)}
-.track .knob{position:absolute;top:12px;width:16px;height:16px;margin-left:-8px;background:#fff;box-shadow:0 0 0 3px rgba(0,0,0,.35)}
-.track .tick{position:absolute;top:0;font:400 11px/1 var(--pixel);color:var(--ink-faint);transform:translateX(-50%);white-space:nowrap}
-.track .tick.b{top:auto;bottom:0}
+.clock{font:400 15px/1 var(--pixel);letter-spacing:.03em;flex:1}
+.clock .lbl{color:var(--sun)}
 .nav{display:flex;gap:6px}
 .nav button{height:40px;padding:0 14px;display:flex;align-items:center;gap:8px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--hair);border-radius:2px;
   backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font:500 14px/1 var(--sans);white-space:nowrap}
@@ -152,8 +143,7 @@ body.close .hint .near{display:inline}
   .hint{display:none}
   .chip .lbl{display:none}
   .winfo{bottom:150px}
-  .day{flex-wrap:wrap;gap:10px 12px}
-  .track{flex-basis:100%;order:3}
+  .day{gap:10px 12px}
   .nav .nm{display:none}
   .card{display:none}
   .pin .tag{font-size:13px}
@@ -206,12 +196,7 @@ body.close .hint .near{display:inline}
       <p id="wDesc"></p>
     </div>
     <div class="day">
-      <button class="play" id="play" aria-label="Pause"><svg viewBox="0 0 14 14" id="playIcon"><rect x="2" y="1" width="3.5" height="12"/><rect x="8.5" y="1" width="3.5" height="12"/></svg></button>
-      <span class="clock" id="wClock">6:00 AM</span>
-      <div class="track" id="track" role="slider" tabindex="0" aria-label="Time of day" aria-valuemin="6" aria-valuemax="21.75">
-        <div class="sky"></div><div class="bar" style="opacity:0"></div>
-        <div class="knob" id="knob"></div>
-      </div>
+      <span class="clock"><span class="lbl">Friday</span> 4:30 PM</span>
       <div class="nav">
         <button id="prev" aria-label="Previous beach"><span class="k">‹</span><span class="nm" id="prevName"></span></button>
         <button id="next" aria-label="Next beach"><span class="nm" id="nextName"></span><span class="k">›</span></button>
@@ -593,21 +578,18 @@ function tickClock(){clockLbl.textContent=MODES[mode].lbl;clockTime.textContent=
 setInterval(tickClock,15000);
 
 // ---------------------------------------------------------------------------------------------------------------
-// A beach's world: its day, rendered by the app's own engine, from 6 AM to the fireworks at nine.
-// Each beach's day is a video (worlds/<id>.mp4): one engine step per frame at 12 fps, so people, boats and
-// surf move at their real pace while the light runs from 6 AM to 10 PM in about half a minute. It's drawn
+// A beach's world: twenty seconds of a Friday afternoon there, rendered by the app's own engine at its real pace
+// (worlds/<id>.mp4, from tools/site/build.sh), looped with a fade across the seam so nobody jumps. It's drawn
 // through the canvas, which keeps the pixels sharp and does the mosaic in and out.
-const H0=6, H1=21.75, SPAN=H1-H0;
 const world=document.getElementById("world"), wcv=document.getElementById("wcanvas"), wctx=wcv.getContext("2d");
-const vid=document.createElement("video");vid.muted=true;vid.loop=true;vid.playsInline=true;vid.preload="auto";vid.setAttribute("playsinline","");
-const knob=document.getElementById("knob"), track=document.getElementById("track"), wClock=document.getElementById("wClock");
-const playBtn=document.getElementById("play"), playIcon=document.getElementById("playIcon");
+const vid=document.createElement("video");vid.muted=true;vid.loop=false;vid.playsInline=true;vid.preload="auto";vid.setAttribute("playsinline","");
 const wtmp=document.createElement("canvas"), wtctx=wtmp.getContext("2d");
-let current=-1, ready=false, pos=0, playing=!reduce, wMosaic=1, drawn="", gen=0;
-// sunrise and sunset ticks for the day shown (4 Dec)
-{const [sr,ss]=sunHours(new Date(Date.UTC(2026,11,4,12)));
-  for(const [h,l,cls] of [[6,"6 AM",""],[sr,"sunrise","b"],[12,"noon",""],[ss,"sunset","b"],[21,"fireworks","b"],[21.75,"10 PM",""]]){
-    const d=document.createElement("div");d.className="tick "+cls;d.style.left=((h-H0)/SPAN*100)+"%";d.textContent=l;track.append(d)}}
+// the frame faded from, across the loop's seam
+const fadeCv=document.createElement("canvas");fadeCv.width=640;fadeCv.height=400;const fadeCtx=fadeCv.getContext("2d");
+let fadeFrom=0;const FADE_MS=900;
+let current=-1, ready=false, wMosaic=1, gen=0;
+// which render of the loops this is (tools/site/build.sh sets it), so a browser that kept the last one asks again
+const WORLDS_V="20261204-1";
 
 function openPlace(idx, fromHash){
   const p=PLACES[idx];current=idx;card.classList.remove("on");
@@ -616,10 +598,8 @@ function openPlace(idx, fromHash){
   document.getElementById("wName").textContent=p.name;document.getElementById("wDesc").textContent=p.d;
   const pv=PLACES[(idx+PLACES.length-1)%PLACES.length],nx=PLACES[(idx+1)%PLACES.length];
   document.getElementById("prevName").textContent=pv.name;document.getElementById("nextName").textContent=nx.name;
-  document.getElementById("wLive").textContent=`${p.name}, ${ISLES[p.isle].name}. A Friday, from 6 AM to the fireworks.`;
+  document.getElementById("wLive").textContent=`${p.name}, ${ISLES[p.isle].name}, on a Friday afternoon.`;
   document.title=`${p.name} · Windward`;
-  // start the day at the time it is in Hawaiʻi now, if that's within it
-  const h=hstNow().h; setPos((h>=H0&&h<=H1 ? h-H0 : 16.5-H0)/SPAN, false);
   const myGen=++gen;
   load(p.id,myGen);
   const inWorld=world.classList.contains("on");
@@ -643,19 +623,17 @@ function closePlace(){
     flyTo(fitCam(isle.zoom,.14),1300,()=>{mosaic=1;pinEls[p.id].focus({preventScroll:true})});
     flight.onStep=u=>{mosaic=u<.4?lerp(26,1,smooth(0,.4,u)):1}});
 }
-function animateMosaic(set,a,b,ms,done){const s=performance.now();const f=now=>{const u=clamp((now-s)/ms,0,1);set(Math.round(lerp(a,b,u*u*(3-2*u))));drawn="";if(u<1)requestAnimationFrame(f);else done&&done()};requestAnimationFrame(f)}
+function animateMosaic(set,a,b,ms,done){const s=performance.now();const f=now=>{const u=clamp((now-s)/ms,0,1);set(Math.round(lerp(a,b,u*u*(3-2*u))));if(u<1)requestAnimationFrame(f);else done&&done()};requestAnimationFrame(f)}
 
 function load(id,myGen){
-  ready=false;drawn="";vid.pause();
-  // a stand-in while the day loads: the beach's preview
+  ready=false;vid.pause();
+  // a stand-in while the loop loads: the beach's preview
   const pre=new Image();pre.src=`previews/${id}.png`;pre.onload=()=>{if(myGen===gen&&!ready)drawCover(pre)};
-  vid.onloadeddata=()=>{if(myGen!==gen)return;ready=true;vid.currentTime=pos*vid.duration;if(playing)vid.play().catch(()=>setPlaying(false))};
-  // The whole day (~5 MB) comes down first and plays from memory, so seeking works at once: the host
-  // answers range requests with the full file, and a streamed video can't seek past what it has.
-  fetch(`worlds/${id}.mp4`).then(r=>{if(!r.ok)throw r.status;return r.blob()}).then(b=>{if(myGen!==gen)return;
-    if(vidURL)URL.revokeObjectURL(vidURL);vidURL=URL.createObjectURL(b);vid.src=vidURL;vid.load()}).catch(()=>{});
+  vid.onloadeddata=()=>{if(myGen!==gen)return;ready=true;if(!reduce)vid.play().catch(()=>{})};
+  vid.src=`worlds/${id}.mp4?v=${WORLDS_V}`;vid.load();
 }
-let vidURL=null;
+// round again: from the clip's last frame back to its first, faded across so nobody jumps
+vid.addEventListener("ended",()=>{if(current<0)return;fadeCtx.drawImage(wcv,0,0);fadeFrom=performance.now();vid.currentTime=0;vid.play().catch(()=>{})});
 function drawCover(src){ // fill the 640×400 canvas
   const sw=src.videoWidth||src.naturalWidth||src.width, sh=src.videoHeight||src.naturalHeight||src.height;
   const s=Math.max(640/sw,400/sh);const dw=sw*s,dh=sh*s;
@@ -664,34 +642,18 @@ function drawCover(src){ // fill the 640×400 canvas
     wctx.imageSmoothingEnabled=false;wctx.drawImage(wtmp,0,0,w,h,0,0,640,400)}
   else{wctx.imageSmoothingEnabled=false;wctx.drawImage(src,(640-dw)/2,(400-dh)/2,dw,dh)}
 }
-function renderDay(){
+function renderDay(now){
   if(!ready||vid.readyState<2)return;
-  if(!vid.paused)setPos(vid.currentTime/vid.duration,false);
-  const key=vid.currentTime+","+wMosaic;if(key===drawn)return;
-  drawCover(vid);drawn=key;
+  drawCover(vid);
+  const u=(now-fadeFrom)/FADE_MS;
+  if(u<1){wctx.globalAlpha=1-u*u*(3-2*u);wctx.drawImage(fadeCv,0,0);wctx.globalAlpha=1}
 }
-let shownQ=-1;
-function setPos(u,seek=true){pos=clamp(u,0,1);const h=H0+pos*SPAN;
-  if(seek&&ready)vid.currentTime=Math.min(pos*vid.duration,vid.duration-.05);
-  knob.style.left=(pos*100)+"%";
-  const m=Math.floor(h*12);if(m!==shownQ){shownQ=m;wClock.textContent="Fri "+fmtH(m/12); // the clock reads in 5 minutes
-    track.setAttribute("aria-valuenow",h.toFixed(2));track.setAttribute("aria-valuetext",fmtH(h))}}
-function setPlaying(v){playing=v;playBtn.setAttribute("aria-label",v?"Pause":"Play");
-  playIcon.innerHTML=v?'<rect x="2" y="1" width="3.5" height="12"/><rect x="8.5" y="1" width="3.5" height="12"/>':'<path d="M2 1l11 6-11 6z"/>';
-  if(ready&&current>=0){if(v)vid.play().catch(()=>{});else vid.pause()}}
-setPlaying(playing);
-playBtn.onclick=()=>setPlaying(!playing);
-function scrubTo(e){const r=track.getBoundingClientRect();setPlaying(false);setPos((e.clientX-r.left)/r.width)}
-track.addEventListener("pointerdown",e=>{track.setPointerCapture(e.pointerId);scrubTo(e);track.onpointermove=scrubTo});
-track.addEventListener("pointerup",()=>track.onpointermove=null);
-track.addEventListener("keydown",e=>{if(e.key==="ArrowRight"||e.key==="ArrowLeft"){e.preventDefault();e.stopPropagation();setPlaying(false);setPos(pos+(e.key==="ArrowRight"?.25:-.25)/SPAN)}}); // a quarter-hour a press
 document.getElementById("back").onclick=closePlace;
 document.getElementById("prev").onclick=()=>openPlace((current+PLACES.length-1)%PLACES.length);
 document.getElementById("next").onclick=()=>openPlace((current+1)%PLACES.length);
 addEventListener("keydown",e=>{
   if(current<0)return;
   if(e.key==="Escape")closePlace();
-  else if(e.key===" "&&e.target===document.body){e.preventDefault();setPlaying(!playing)}
   else if(e.target===document.body&&e.key==="ArrowRight")openPlace((current+1)%PLACES.length);
   else if(e.target===document.body&&e.key==="ArrowLeft")openPlace((current+PLACES.length-1)%PLACES.length);
 });
@@ -708,7 +670,7 @@ function loop(now){
   if(current<0||!world.classList.contains("ready")){
     if(moving||now-lastMap>50){draw(now);layoutOverlay();lastMap=now}
   }
-  if(current>=0)renderDay();
+  if(current>=0)renderDay(now);
   requestAnimationFrame(loop);
 }
 
@@ -719,7 +681,7 @@ async function start(){
     rings=j.rings.map(a=>{const o=new Float32Array(a.length);let lon=0,lat=0;for(let i=0;i<a.length;i+=2){lon+=a[i];lat+=a[i+1];o[i]=px(lon/1e4);o[i+1]=py(lat/1e4)}return o});
   }catch(e){console.error("couldn't load the islands",e)}
   const h=homeCam();homeZ=()=>homeCam().z;Object.assign(cam,h);
-  tickClock();setPos(0,false);
+  tickClock();
   routeFromHash(true);
   requestAnimationFrame(loop);
 }

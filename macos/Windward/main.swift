@@ -39,8 +39,8 @@ let BATTERY_MODES: [(id: String, name: String)] = [
     ("full", "Keep running"), ("slow", "Slow down"), ("pause", "Pause"),
 ]
 
-/// The two ways to watch a day go by quickly. Neither is saved: a preview plays once and stops.
-enum Preview { case none, day, highlights }
+/// Watching a day's happenings go by quickly. It isn't saved: it plays once and stops.
+enum Preview { case none, highlights }
 
 struct Settings {
     private static let d = UserDefaults.standard
@@ -68,7 +68,7 @@ struct Settings {
 
     /// What the engine needs to know (see Engine.set). The size comes from each display.
     static func engineSettings(preview: Preview) -> [String: Any] {
-        ["coast": coast, "seed": seed, "weather": weather, "speed": preview == .day ? 720 : 1, "reel": preview == .highlights,
+        ["coast": coast, "seed": seed, "weather": weather, "reel": preview == .highlights,
          "hour": hour.map { NSNumber(value: $0) } ?? NSNull()]
     }
 }
@@ -387,7 +387,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pendingScreenCheck: DispatchWorkItem?
     private var onBattery = PowerSource.onBattery()
     private var preview = Preview.none
-    private var previewTimer: Timer?
     private lazy var settingsWindow = SettingsWindowController(changed: { [weak self] in self?.applySettings() })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -590,13 +589,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(header("Watch"))
         // while a day is playing, the one thing to offer is a way to stop it
         switch preview {
-        case .day: menu.addItem(item("Stop playing the day", #selector(playDay(_:)), nil, false))
         case .highlights: menu.addItem(item("Stop the highlights", #selector(playHighlights(_:)), nil, false))
         case .none:
-            let watch = NSMenu()
-            watch.addItem(item("The whole day in 2 minutes", #selector(playDay(_:)), nil, false))
-            watch.addItem(item("Just the day's happenings", #selector(playHighlights(_:)), nil, false))
-            let watchTop = submenu("Play a day", watch)
+            let watchTop = item("Play the day's happenings", #selector(playHighlights(_:)), nil, false)
             watchTop.image = NSImage(systemSymbolName: "play.circle", accessibilityDescription: nil)
             menu.addItem(watchTop)
         }
@@ -701,27 +696,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: previews
 
-    /// A whole day in two minutes, then back to the clock.
-    @objc private func playDay(_ s: NSMenuItem) {
-        if preview == .day { stopPreview(); return }
-        startPreview(.day)
-        previewTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stopPreview() }
-        }
-    }
     /// One day's happenings, played through once (the engine says when it has come round to the morning).
     @objc private func playHighlights(_ s: NSMenuItem) {
         if preview == .highlights { stopPreview() } else { startPreview(.highlights) }
     }
     private func startPreview(_ p: Preview) {
-        previewTimer?.invalidate(); previewTimer = nil
         if userPaused { userPaused = false }
         preview = p
         applySettings()
     }
     private func reelLooped() { if preview == .highlights { stopPreview() } }
     private func stopPreview() {
-        previewTimer?.invalidate(); previewTimer = nil
         guard preview != .none else { return }
         preview = .none
         applySettings()

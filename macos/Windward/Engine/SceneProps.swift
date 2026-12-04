@@ -90,14 +90,15 @@ extension Scene {
                 }
             }
         }
-        // umbrellas (random colourful) with towels
+        // umbrellas (random colourful), each brought by the people of the towel beside it: their place on the
+        // sand is kept for them, and the umbrella goes up when they come (see Outing)
         for _ in 0..<cnt(Pr["umbrellas"].num ?? 0) {
             let r = Num.round(range(5, 7))
-            guard let spot = placeOnSand(r * 2 + 1, r * 2 + 1, 8, 2) else { continue }
-            let cx = spot.x + r, cy = spot.y + r, f1 = pick(FABRIC), f2 = pick(FABRIC)
-            let tx = cx + r - 2, ty = cy - 2
-            if freeRect(tx, ty, 5, 11, [1]) { mark(tx, ty, 5, 11); towel(tx, ty, f2) }
-            umbrella(cx, cy, r, f1, "stripe")
+            // (the umbrella and the towel half under it, kept clear together: an umbrella is always somebody's)
+            guard let spot = placeOnSand(r * 2 + 3, max(r * 2 + 1, r + 9), 8, 2) else { continue }
+            let cx = spot.x + r, cy = spot.y + r, f1 = pick(FABRIC), f2 = pick(FABRIC), off = R() * 6.28
+            towel(cx + r - 2, cy - 2, f2)
+            towelsLive[towelsLive.count - 1].umb = Umbrella(cx: cx, cy: cy, r: r, fab: f1, off: off)
         }
         // palapas (straw umbrellas) in a loose row with loungers
         if Pr["palapas"].truthy {
@@ -141,11 +142,12 @@ extension Scene {
         }
         for _ in 0..<cnt(Pr["towels"].num ?? 0) { if let s = placeOnSand(5, 11, 7, 1) { towel(s.x, s.y, pick(FABRIC)) } }
         for _ in 0..<cnt(Pr["loungers"].num ?? 0) { if let s = placeOnSand(8, 8, 8, 2) { let c = pick(CLOTH); lounger(s.x, s.y, c); lounger(s.x + 4, s.y, c) } }
+        // beach chairs, each brought by the people of the towel beside it, and unfolded once it's out
         for _ in 0..<cnt(Pr["chairs"].num ?? 0) {
-            guard let s = placeOnSand(4, 8, 8, 1) else { continue }
+            guard let s = placeOnSand(10, 11, 8, 1) else { continue }
             let fab = pick(FABRIC)
-            shadowRect(s.x, s.y, 4, 8, 0.5)
-            for yy in 0..<8 { for xx in 0..<4 { bset(s.x + Double(xx), s.y + Double(yy), (xx == 0 || xx == 3) ? RGB(235, 235, 230) : (yy % 2 != 0 ? fab[0] : fab[1])) } }
+            towel(s.x, s.y, pick(FABRIC))
+            towelsLive[towelsLive.count - 1].chair = Chair(x: s.x + 6, y: s.y + 2, fab: fab)
         }
         for _ in 0..<cnt(Pr["castles"].num ?? 0) {
             guard let s = placeOnSand(7, 7, 4, 6) else { continue }
