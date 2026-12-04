@@ -8,7 +8,7 @@ Living pixel-art coastlines for your Mac desktop.
 * **A real day:** the light blends from dawn to night, and sunrise and sunset follow the coast's latitude and the season. The beach fills and empties, boats keep schedules, the tide moves, and lights come on at dusk.
 * **Daily weather** that suits the coast: morning fog, afternoon clouds, passing showers, afternoon storms, overcast or clear.
 * **Events:** fireworks on Friday and Saturday nights and at midnight on New Year's Eve, and a cliff diver at sunset at Waimea Bay and Kāʻanapali.
-* **Menu bar settings:** coast, a new place every day or a fixed one, weather, pixel size, frame rate, whales, fireworks, a time-and-weather overlay, a two-minute day preview, Pause, and Open at Login.
+* **Menu bar settings:** coast, a new beach every day or a fixed one, weather, pixel size, frame rate, whales, fireworks, a time-and-weather overlay, a two-minute day preview, Pause, and Open at Login.
 * **Light on resources:** about 10 frames a second on a small pixel grid. It pauses when displays sleep, the screen locks or a fullscreen app covers the desktop, and slows down in Low Power Mode.
 
 ### Install
