@@ -563,6 +563,7 @@ final class Rescue: Happening {
     // (the scene stops drawing the swimmer a little before the guard takes them over: it draws its swimmers
     // before the happenings move on, so it only sees the change a frame later)
     override var swimmer: Int { phase == .out && !near(16) ? -1 : si }
+    override var troubled: Int { phase == .out ? si : -1 }
     override var takes: Bather? { Bather(kind: .swimmer, i: si) }
     /// the guard is nearly there
     private var close: Bool { near(15) }

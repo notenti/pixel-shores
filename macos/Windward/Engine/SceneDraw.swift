@@ -444,24 +444,72 @@ extension Scene {
         let crowdV = live.crowd
         func visible(_ v: Double) -> Bool { v < crowdV }
         func inSea(_ kind: BathKind, _ i: Int, _ v: Double) -> Bool { hp.map { $0.bathShown(Bather(kind: kind, i: i)) } ?? (kind == .surfer ? !(v > live.surfers) : visible(v)) }
+        // a swimmer: the parts above the water drawn whole, those just under it faint, and deeper down fainter still
+        func drawSwim(_ pose: SwimPose, _ x: Double, _ y: Double, _ h: Double, _ frame: Int, skin: RGB, hair: RGB, suit: RGB = WHITE, board: RGB = WHITE) {
+            let cx = Num.round(x), cy = Num.round(y)
+            for (dx, dy, p) in swimLooks.pixels(pose, heading: h, frame: frame) {
+                let X = cx + Double(dx), Y = cy + Double(dy)
+                switch p {
+                case .hair: plotW(X, Y, hair)
+                case .skin: plotW(X, Y, skin)
+                case .mask: plotW(X, Y, RGB(52, 120, 200))
+                case .tube: plotW(X, Y, RGB(250, 210, 40))
+                case .fin: plotW(X, Y, RGB(20, 22, 30), 0.85)
+                case .board: plotW(X, Y, board)
+                case .suit: plotW(X, Y, suit, 0.8)
+                case .wet: plotW(X, Y, skin, 0.5)
+                case .deep: plotW(X, Y, skin, 0.25)
+                }
+            }
+        }
         for (ni, sn) in snorkelers.enumerated() where inSea(.snorkeler, ni, sn.vis) {
             own("snorkeler")
-            let at = snorkelerAt(ni, t), x = at.x, y = at.y, kick: Double = sin(t * 6 + sn.ph) > 0 ? 1 : 0
-            plotW(x, y + 1, sn.suit, 0.75); plotW(x, y + 2, sn.suit, 0.75); plotW(x - 1, y + 1, sn.skin, 0.6); plotW(x + 1, y + 1, sn.skin, 0.6)
-            plotW(x - kick, y + 3, sn.skin, 0.6); plotW(x + 1 - kick, y + 3, sn.skin, 0.6); plotW(x - kick, y + 4, RGB(20, 22, 30), 0.8); plotW(x + 1 - kick, y + 4, RGB(20, 22, 30), 0.8)
-            plotW(x, y, RGB(52, 120, 200)); plotW(x + 1, y - 1, RGB(250, 210, 40))
-            if sin(t * 6 + sn.ph) > 0.7 { plotW(x, y + 5, foam, 0.7) }
+            // cruising face down the way they're drifting, fins kicking, now and then a splash off them
+            let at = snorkelerAt(ni, t)
+            let vx = 0.6 * cos(t * 0.15 + sn.ph) + 0.088 * sn.drift * cos(t * 0.011 + sn.ph), vy = -0.24 * sin(t * 0.12 + sn.ph)
+            let h = atan2(vy, vx)
+            drawSwim(.snorkel, at.x, at.y, h, Int((t * 4 + sn.ph).rounded(.down)), skin: sn.skin, hair: sn.skin, suit: sn.suit)
+            if sin(t * 6 + sn.ph) > 0.7 { plotF(at.x - cos(h) * 5.5, at.y - sin(h) * 5.5, foam, 0.7) }
         }
         for (si, sw) in swimmers.enumerated() where inSea(.swimmer, si, sw.vis) && !(hp?.hides(swimmer: si) ?? false) {
             own("swimmer")
+            // bobbing about facing the waves; when they move along the beach they swim it (or kick their board along)
             let at = swimmerAt(si, t), x = at.x, y = at.y
+            // (someone in trouble treads water where they are, waving: see Rescue)
+            let vx = 0.9 * cos(t * 0.3 + sw.ph), w = hp?.troubles(swimmer: si) ?? false ? 0 : Colour.clamp((abs(vx) - 0.55) / 0.25, 0, 1)
+            let sea = -Double.pi / 2, h = sea + (vx > 0 ? 1 : -1) * Double.pi / 2 * w, fx = cos(h), fy = sin(h)
             if let bd = sw.board {
-                for yy in 0..<4 { for xx in 0..<3 { plotW(x - 1 + Double(xx), y + Double(yy), bd) } }
-                plotW(x, y + 1, sw.skin); plotW(x, y + 2, sw.skin, 0.8)
-            } else { plotW(x, y + 1, sw.skin, 0.35); plotW(x, y + 2, sw.skin, 0.2) }
-            plotW(x, y, sw.hair)
-            let fr = Num.mod((t * 2 + sw.ph).rounded(.down), 2) != 0
-            if sw.board == nil { plotW(x + (fr ? -1 : 1), y - 1, sw.skin); plotW(x + (fr ? -2 : 2), y - 1, foam, 0.8) }
+                let fr = Int((t * (w > 0.3 ? 4 : 1.5) + sw.ph).rounded(.down))
+                drawSwim(.board, x, y, h, fr, skin: sw.skin, hair: sw.hair, board: bd)
+                if w > 0.3 && fr & 1 == 0 { plotF(x - fx * 4.2, y - fy * 4.2, foam, 0.75) }
+            } else if w > 0.5 {
+                let fr = Int((t * 3 + sw.ph).rounded(.down))
+                drawSwim(.crawl, x, y, h, fr, skin: sw.skin, hair: sw.hair)
+                // the splash of the arm going in, and the kick
+                if fr & 1 == 0 { let s: Double = fr & 2 == 0 ? 1 : -1; plotF(x + fx * 2.2 - fy * s * 0.6, y + fy * 2.2 + fx * s * 0.6, foam, 0.8) }
+                plotF(x - fx * 3.8, y - fy * 3.8, foam, 0.6)
+            } else {
+                let fr = Int((t * 2 + sw.ph).rounded(.down))
+                drawSwim(.tread, x, y, sea, fr, skin: sw.skin, hair: sw.hair)
+                if fr & 3 == 1 { plotF(x + (fr & 4 == 0 ? -2.5 : 2.5), y, foam, 0.6) }
+            }
+        }
+        func drawSurfer(_ sf: Surfer, _ x: Double, _ y: Double, _ h: Double, _ pose: SurferPose, _ frame: Int, _ lean: Double) {
+            // boards are mostly white or pale, so whoever's on one stands out against it
+            let cx = Num.round(x), cy = Num.round(y), deck = Colour.mix(sf.board, WHITE, 0.45), nose = Colour.mix(sf.board, WHITE, 0.75)
+            // in warm water hardly anyone wears a wetsuit: a rash vest in its place, the same one every time
+            let suit = site != nil && sf.suit == WETSUIT ? CLOTH[Int(Noise.hash2(sf.x0.rounded(.down), 3, 17) * Double(CLOTH.count)) % CLOTH.count] : sf.suit
+            for (dx, dy, p) in surferLooks.pixels(long: sf.long, heading: h, pose: pose, frame: frame, lean: lean) {
+                let X = cx + Double(dx), Y = cy + Double(dy)
+                switch p {
+                case .board: plotW(X, Y, deck)
+                case .nose: plotW(X, Y, nose)
+                case .suit: plotW(X, Y, suit)
+                case .skin: plotW(X, Y, sf.skin)
+                case .hair: plotW(X, Y, sf.hair)
+                case .leg: plotW(X, Y, sf.skin, 0.5)    // under the water
+                }
+            }
         }
         latchRiders(t, live.surfers)
         for (fi, sf) in surfers.enumerated() where sf.ride ? riderOn[fi] : inSea(.surfer, fi, sf.vis) {
@@ -474,16 +522,45 @@ extension Scene {
                 while dc < surfZone * 0.45 { dc += waveP }
                 // only riding where the wave runs clear (not into a pier or the rocks), and short of the line-up
                 if dc > surfZone - 7 || !rideOK[xi] { continue }
-                let y = Double(shore[xi]) - dc + 0.5, dir = sgn(sf.speed)
-                for uu in -3...3 { plotW(x + Double(uu) * dir, y, uu == 3 ? Colour.mix(sf.board, WHITE, 0.4) : sf.board) }
-                plotW(x, y - 1, sf.suit); plotW(x + dir, y - 1, sf.skin); plotW(x - dir, y - 1, sf.skin); plotW(x, y - 2, sf.hair)
-                for k in 1..<6 { plotW(x - Double(3 + k) * dir, y + (Noise.hash2(Double(k), (t * 10).rounded(.down), 2) - 0.5) * 2, foam, 0.9) }
+                // carving up and down the face as they go: the board swings toward the beach and back up
+                let dir = sgn(sf.speed), phi = t * 0.8 + sf.x0 * 0.37, h = (dir > 0 ? 0 : Double.pi) + dir * 0.28 * sin(phi)
+                let y = Double(shore[xi]) - dc + 0.5 - cos(phi) * 1.1
+                drawSurfer(sf, x, y, h, .ride, Int((t * 2.5 + sf.x0).rounded(.down)), -dir)
+                // whitewater off the tail, and a fan of spray thrown out of each hard turn
+                let fx = cos(h), fy = sin(h), L = (sf.long ? SurferBoard.long : .short).len / 2, tx = x - fx * L, ty = y - fy * L
+                let tf = (t * 10).rounded(.down)
+                for k in 1..<7 {
+                    let j = (Noise.hash2(Double(k), tf, 2) - 0.5) * (0.6 + Double(k) * 0.35)
+                    plotF(tx - fx * Double(k) - fy * j, ty - fy * Double(k) + fx * j, foam, 0.95 - Double(k) * 0.1)
+                }
+                if abs(cos(phi)) > 0.75 {
+                    let side = -dir * sgn(cos(phi))
+                    for k in 0..<5 {
+                        let r = 1.2 + Noise.hash2(Double(k), tf, 4) * 2.5, back = Noise.hash2(tf, Double(k), 5) * 2
+                        plotF(tx - fx * back - fy * side * r, ty - fy * back + fx * side * r, foam, 0.85)
+                    }
+                }
             } else {
-                let at = surferAt(fi, t), x = at.x, y = at.y
-                for v in 0..<6 { plotW(x, y + Double(v), v == 0 ? Colour.mix(sf.board, WHITE, 0.4) : sf.board) }
-                plotW(x, y + 1, sf.hair); plotW(x, y + 2, sf.suit); plotW(x, y + 3, sf.suit)
-                let arm = Num.mod((t * 3 + sf.ph).rounded(.down), 2) != 0
-                plotW(x + (arm ? -1 : 1), y + 2, sf.skin); plotW(x + (arm ? -2 : 2), y + 3, foam, 0.6)
+                // waiting beyond the break: sitting up facing the sea, and lying down to paddle when they move
+                let at = surferAt(fi, t), a1 = t * 0.2 + sf.ph, a2 = t * 0.13 + sf.ph
+                let vx = 1.2 * cos(a1), vy = -0.52 * cos(a2), sp = hypot(vx, vy)
+                let w = Colour.clamp((sp - 0.75) / 0.3, 0, 1), sea = -Double.pi / 2
+                let turn = Num.modP(atan2(vy, vx) - sea + .pi, 2 * .pi) - .pi
+                let h = sea + Colour.clamp(turn, -1, 1) * w + 0.12 * sin(t * 0.7 + sf.ph)
+                let L = (sf.long ? SurferBoard.long : .short).len / 2, fx = cos(h), fy = sin(h)
+                let cx = at.x - fx * L, cy = at.y - fy * L
+                if w > 0.5 {
+                    let fr = Int((t * 4 + sf.ph).rounded(.down))
+                    drawSurfer(sf, cx, cy, h, .paddle, fr, 1)
+                    // a splash where each hand goes in, and a little wake off the tail
+                    if fr & 1 == 0 {
+                        let s = fr & 2 == 0 ? -1.0 : 1.0, hu = L * 0.15 + 2.2
+                        plotF(cx + fx * hu - fy * s * 2.2, cy + fy * hu + fx * s * 2.2, foam, 0.7)
+                    }
+                    plotF(cx - fx * (L + 1), cy - fy * (L + 1), foam, 0.5)
+                } else {
+                    drawSurfer(sf, cx, cy, h, .sit, Int((t * 0.8 + sf.ph).rounded(.down)), 1)
+                }
             }
         }
         for pg in penguins where pg.swim {
@@ -904,11 +981,30 @@ extension Scene {
             own("walker", wk.path ? 0 : 2)
             if yi < 0 || yi >= Hd { continue }
             if !wk.path && T[Int(yi) * W + Int(xi)] != 1 { continue }
-            let step = Num.mod((t * 4 + wk.x0).rounded(.down), 2) != 0
-            plot(x, y, wk.hair); plot(x - 1, y + 1, wk.skin); plot(x, y + 1, wk.shirt); plot(x + 1, y + 1, wk.skin); plot(x + (step ? -0.5 : 0.5), y + 2, wk.skin)
+            // facing along their course (up or down the sand with it), their dog trotting a few steps behind
+            let dir = sgn(wk.vx)
+            func along(_ x: Double) -> Double {
+                if wk.path { return dir > 0 ? 0 : .pi }
+                let a = courses[wk.course].at(x + dir), b = courses[wk.course].at(x - dir)
+                return a.isNaN || b.isNaN ? (dir > 0 ? 0 : .pi) : atan2((a - b) / 2, dir)
+            }
+            let cx = Num.round(x), cy = Num.round(y) + 1
+            // (a shadow isn't anything solid: nobody needs keeping out of it)
+            who = -1
+            Shadows.standing(cx, cy, sv: P2(SVd.x, SVd.y), amt: AMT) { plot($0, $1, $2, $3) }
+            own("walker", wk.path ? 0 : 2)
+            for (dx, dy, p) in walkLooks.person(heading: along(x), frame: Int((t * 5 + wk.x0).rounded(.down)), small: false, carrying: false) {
+                plot(cx + Double(dx), cy + Double(dy), p == .hair ? wk.hair : p == .shirt ? wk.shirt : wk.skin)
+            }
             if let dog = wk.dog {
-                let dx = x - sgn(wk.vx) * 5 + sin(t * 3 + wk.x0) * 1.5
-                plot(dx, y + 2, dog); plot(dx + 1, y + 2, dog); plot(dx + sgn(wk.vx), y + 1, dog)
+                let gx = x - dir * 5 + sin(t * 3 + wk.x0) * 1.5, gy0 = wk.path ? wk.y : courses[wk.course].at(gx)
+                let gy = (gy0.isNaN ? y : gy0) + 1, head = Colour.mix(dog, BLACK, 0.3)
+                who = -1
+                Shadows.standing(Num.round(gx), Num.round(gy), sv: P2(SVd.x, SVd.y), amt: AMT, tall: 0.45) { plot($0, $1, $2, $3) }
+                own("walker", wk.path ? 0 : 2)
+                for (dx, dy, p) in walkLooks.dog(heading: along(gx), wag: sin(t * 9 + wk.x0)) {
+                    plot(Num.round(gx) + Double(dx), Num.round(gy) + Double(dy), p == .head ? head : dog)
+                }
             }
         }
         for cb in crabs {
