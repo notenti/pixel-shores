@@ -35,10 +35,16 @@ enum Num {
         }
         return sum.squareRoot() * m
     }
-    /// Remainder with the sign of the dividend.
-    @inline(__always) static func mod(_ a: Double, _ b: Double) -> Double { fmod(a, b) }
-    /// The ((a % m) + m) % m idiom.
-    @inline(__always) static func modP(_ a: Double, _ m: Double) -> Double { fmod(fmod(a, m) + m, m) }
+    /// Remainder with the sign of the dividend. (fmod of something already smaller than the divisor is
+    /// itself, exactly, so that common case skips the library call.)
+    @inline(__always) static func mod(_ a: Double, _ b: Double) -> Double { abs(a) < abs(b) ? a : fmod(a, b) }
+    /// The ((a % m) + m) % m idiom, bit for bit. After the first remainder, r + m lies in [0, 2m), where the
+    /// second remainder is that or that less m, and the subtraction is exact (Sterbenz), so it needs no fmod.
+    @inline(__always) static func modP(_ a: Double, _ m: Double) -> Double {
+        guard m > 0 && m.isFinite else { return fmod(fmod(a, m) + m, m) }
+        let s = mod(a, m) + m
+        return s < m ? s : s < m + m ? s - m : fmod(s, m)
+    }
 }
 
 /// mulberry32: the place's stream of random numbers, the same for the same seed.

@@ -162,20 +162,23 @@ extension Scene {
 
         // people on towels: those the crowd has brought (see Happenings.latch), lying on them unless they're up
         func set(_ X0: Double, _ Y0: Double, _ c: RGB) { let X = Num.round(X0), Y = Num.round(Y0); if X >= 0 && Y >= 0 && X < Wd && Y < Hd { gp.towels.put(Int(Y) * W + Int(X), c, 1) } }
+        func into(_ l: SpriteLayer) -> (Double, Double, RGB, Double) -> Void {
+            { x, y, c, a in let X = Num.round(x), Y = Num.round(y); if X >= 0 && Y >= 0 && X < Wd && Y < Hd { l.put(Int(Y) * self.W + Int(X), c, a) } }
+        }
+        let intoTowels = into(gp.towels), intoUnder = into(gp.under)
         for (k, tw) in towelsLive.enumerated() {
             let md = hp?.towelMode(k) ?? 0
             if md == 1 || (md == 0 && tw.vis > live.crowd) { continue }
             for yy in 0..<11 { for xx in 0..<5 { set(tw.x + Double(xx), tw.y + Double(yy), xx % 2 != 0 ? tw.fab[0] : tw.fab[1]) } }
             if (tw.r[0] < 0.8 || (hp?.lounging.contains(k) ?? false)) && md != 3 {
                 let sk = SKIN[Int((tw.r[1] * Double(SKIN.count)).rounded(.down))], suit = CLOTH[Int((tw.r[2] * Double(CLOTH.count)).rounded(.down))]
-                stamp(Scene.LYING, tw.x, tw.y + 1, ["H": HAIR[Int((tw.r[3] * Double(HAIR.count)).rounded(.down))], "K": sk, "U": tw.r[3] < 0.5 ? suit : sk, "B": suit], set)
+                // (Scene.LYING stamped, cell by cell in the same order, without looking each one up by name)
+                let look = [HAIR[Int((tw.r[3] * Double(HAIR.count)).rounded(.down))], sk, tw.r[3] < 0.5 ? suit : sk, suit], y0 = tw.y + 1
+                for cell in Scene.LYING_CELLS { set(tw.x + cell.c, y0 + cell.r, look[cell.part]) }
             }
             // the umbrella, chair or surfboard they brought, up (unless their people are putting them up or taking them down)
             if (tw.umb != nil || tw.chair != nil || tw.board != nil) && !(hp?.gearBusy.contains(k) ?? false) {
-                func into(_ l: SpriteLayer) -> (Double, Double, RGB, Double) -> Void {
-                    { x, y, c, a in let X = Num.round(x), Y = Num.round(y); if X >= 0 && Y >= 0 && X < Wd && Y < Hd { l.put(Int(Y) * self.W + Int(X), c, a) } }
-                }
-                Outing.gear(tw, 1, P2(SVd.x, SVd.y), AMT, into(gp.towels), above: into(gp.under))
+                Outing.gear(tw, 1, P2(SVd.x, SVd.y), AMT, intoTowels, above: intoUnder)
             }
         }
         var LAY = gp.under
@@ -584,7 +587,8 @@ extension Scene {
                 let L = 32.0, off = 4.0
                 fn = { u, v in
                     if moving && u < 0 && u > -L * 0.55 && v <= 0.3 && v >= -((-u) * 0.16) - 0.4 { return v < -((-u) * 0.16) + 0.6 ? RGB(214, 208, 196) : RGB(252, 250, 242) }
-                    for sg in [-1.0, 1.0] { let hw = hullW(u, L, 2.6, 0.6); if hw >= 0 && abs(v - sg * off) <= hw { return (v - sg * off) > hw * 0.3 ? RGB(200, 204, 210) : RGB(246, 246, 242) } }
+                    // (each hull, left then right; this runs for every pixel, so no array to step through)
+                    for sg in stride(from: -1.0, through: 1.0, by: 2.0) { let hw = hullW(u, L, 2.6, 0.6); if hw >= 0 && abs(v - sg * off) <= hw { return (v - sg * off) > hw * 0.3 ? RGB(200, 204, 210) : RGB(246, 246, 242) } }
                     if abs(u) > L / 2 || abs(v) >= off { return nil }
                     if u > 0 && u < L * 0.38 { return Num.mod(Num.round(u) + Num.round(v), 2) != 0 ? RGB(70, 82, 92) : RGB(110, 124, 134) }
                     if u <= 0 && u > -L * 0.42 {
@@ -622,7 +626,8 @@ extension Scene {
                     let hw = hullW(u, L, Bm, 0.3)
                     if hw < 0 || abs(v) > hw {
                         if u > L / 2 - 1 && u < L / 2 + 2 && abs(v) < 1.5 && Noise.hash2(Num.round(u), Num.round(v), (t * 6).rounded(.down)) < 0.6 {
-                            return [b.c1, b.c2, RGB(250, 220, 60)][Int((Noise.hash2(Num.round(u), Num.round(v), 2) * 3).rounded(.down))]
+                            let pick = Int((Noise.hash2(Num.round(u), Num.round(v), 2) * 3).rounded(.down))
+                            return pick == 0 ? b.c1 : pick == 1 ? b.c2 : RGB(250, 220, 60)
                         }
                         return nil
                     }
@@ -645,7 +650,7 @@ extension Scene {
                 let L = 14.0, Bm = 5.0
                 fn = { u, v in
                     let hw = hullW(u, L, Bm, 0.35); if hw < 0 || abs(v) > hw { return nil }
-                    if abs(v) > hw - 1 { return [b.c1, RGB(44, 96, 182), RGB(200, 50, 40)][Int(Num.mod(b.ph * 10, 3).rounded(.down))] }
+                    if abs(v) > hw - 1 { let pick = Int(Num.mod(b.ph * 10, 3).rounded(.down)); return pick == 0 ? b.c1 : pick == 1 ? RGB(44, 96, 182) : RGB(200, 50, 40) }
                     if u < -L * 0.15 && u > -L * 0.45 && abs(v) < hw - 1.2 { return RGB(244, 242, 236) }
                     return RGB(196, 150, 96)
                 }
@@ -792,7 +797,13 @@ extension Scene {
         let carVis = Colour.clamp(0.2 + live.crowd, 0.15, 1), nCars = cars.count
         // cars and strollers move on together, taking turns where their ways meet
         // (but for those the happenings have taken off the road, to park at the kerb)
-        traffic?.step(t) { i in (i < nCars ? !(self.cars[i].vis > carVis) : !(self.strollers[i - nCars].vis > live.walkers)) && !(hp?.holds(i) ?? false) }
+        // (who wants to be out, worked out before the step: asked of each one inside it, it cost more than the step)
+        if let tr = traffic {
+            let walkersWant = live.walkers
+            var want = [Bool](repeating: false, count: tr.agents.count)
+            for i in want.indices { want[i] = (i < nCars ? !(cars[i].vis > carVis) : !(strollers[i - nCars].vis > walkersWant)) && !(hp?.holds(i) ?? false) }
+            tr.step(t) { want[$0] }
+        }
         for ci in 0..<cars.count {
             carState[ci].on = false
             let car = cars[ci]

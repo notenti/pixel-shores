@@ -177,6 +177,10 @@ extension Scene {
     // MARK: - people on towels
 
     static let LYING = [".HHH.", ".KKK.", "KUUUK", "KKKKK", ".BBB.", ".K.K.", ".K.K.", ".K.K.", ".K.K."]
+    /// LYING's cells in the order stamp() visits them, each with its part: 0 hair, 1 skin, 2 top, 3 bottoms
+    static let LYING_CELLS: [(c: Double, r: Double, part: Int)] = LYING.enumerated().flatMap { r, row in
+        row.enumerated().compactMap { c, ch in "HKUB".firstIndex(of: ch).map { (Double(c), Double(r), "HKUB".distance(from: "HKUB".startIndex, to: $0)) } }
+    }
 
     func towel(_ x: Double, _ y: Double, _ fab: [RGB]) {
         let r = roll()

@@ -1682,7 +1682,7 @@ final class Outing: Happening {
     /// The chair and the shadows go on the sand (`put`); the canopy over whoever's lying under it (`above`).
     static func gear(_ tw: Towel, _ open: Double, _ sv: P2, _ amt: Double, _ put: (Double, Double, RGB, Double) -> Void,
                      above: (Double, Double, RGB, Double) -> Void) {
-        let BLACK = Colour.BLACK, SHADOW = Colour.SHADOW, sh = 0.25 * amt / 0.4
+        let SHADOW = Colour.SHADOW, sh = 0.25 * amt / 0.4
         if let b = tw.board, open > 0.3 {
             // laid down on the sand
             for yy in 0..<9 { for xx in 0..<3 {
@@ -1707,21 +1707,35 @@ final class Outing: Happening {
             let r = max(1.5, u.r * Colour.clamp((open - 0.2) / 0.8, 0, 1))
             var y = -r.rounded(.up)
             while y <= r { var x = -r.rounded(.up); while x <= r { if x * x + y * y <= r * r { put(u.cx + x + sv.x * 0.8, u.cy + y + sv.y * 0.8, SHADOW, sh) }; x += 1 }; y += 1 }
-            y = -r.rounded(.up)
-            while y <= r {
-                var x = -r.rounded(.up)
-                while x <= r {
-                    defer { x += 1 }
-                    let d2 = x * x + y * y; if d2 > r * r { continue }
-                    let seg = (Num.mod(atan2(y, x) + u.off + 12.56, 6.283) / 6.283 * 8).rounded(.down)
-                    var c = Num.mod(seg, 2) != 0 ? u.fab[0] : u.fab[1]
-                    if d2 > (r - 1) * (r - 1) { c = Colour.mix(c, BLACK, 0.18) } else if x + y > r * 0.3 { c = Colour.mix(c, BLACK, 0.08) }
-                    above(u.cx + x, u.cy + y, c, 1)
-                }
-                y += 1
-            }
+            for p in canopy(u, r) { above(u.cx + p.x, u.cy + p.y, p.c, 1) }
             above(u.cx, u.cy, pole, 1)
         }
+    }
+
+    /// An umbrella's canopy at radius r: each pixel (from its middle) and its colour, in rows from the top.
+    /// It's the same every frame for an umbrella that's up, so those are kept (and only those: one opening
+    /// or closing has a new radius every frame).
+    private struct CanopyKey: Hashable { let r, off: Double; let a, b: RGB }
+    private static var canopies: [CanopyKey: [(x: Double, y: Double, c: RGB)]] = [:]
+    private static func canopy(_ u: Umbrella, _ r: Double) -> [(x: Double, y: Double, c: RGB)] {
+        let key = CanopyKey(r: r, off: u.off, a: u.fab[0], b: u.fab[1]), keep = r == u.r
+        if keep, let px = canopies[key] { return px }
+        var px: [(x: Double, y: Double, c: RGB)] = []
+        var y = -r.rounded(.up)
+        while y <= r {
+            var x = -r.rounded(.up)
+            while x <= r {
+                defer { x += 1 }
+                let d2 = x * x + y * y; if d2 > r * r { continue }
+                let seg = (Num.mod(atan2(y, x) + u.off + 12.56, 6.283) / 6.283 * 8).rounded(.down)
+                var c = Num.mod(seg, 2) != 0 ? u.fab[0] : u.fab[1]
+                if d2 > (r - 1) * (r - 1) { c = Colour.mix(c, Colour.BLACK, 0.18) } else if x + y > r * 0.3 { c = Colour.mix(c, Colour.BLACK, 0.08) }
+                px.append((x, y, c))
+            }
+            y += 1
+        }
+        if keep { if canopies.count > 4096 { canopies = [:] }; canopies[key] = px }
+        return px
     }
 
     /// a towel rolled out as far as `rows`, and the roll

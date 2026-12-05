@@ -9,7 +9,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Data" build/macos
 
 # universal binary: Apple silicon and Intel
 for arch in arm64 x86_64; do
-  swiftc -O -swift-version 5 -parse-as-library -target "$arch-apple-macos13.0" macos/Windward/*.swift macos/Windward/Engine/*.swift -o "build/macos/Windward-$arch" \
+  swiftc -O -wmo -enforce-exclusivity=unchecked -swift-version 5 -parse-as-library -target "$arch-apple-macos13.0" macos/Windward/*.swift macos/Windward/Engine/*.swift -o "build/macos/Windward-$arch" \
     -framework Cocoa -framework QuartzCore -framework Metal -framework ServiceManagement -framework IOKit
 done
 lipo -create -output "$APP/Contents/MacOS/Windward" build/macos/Windward-arm64 build/macos/Windward-x86_64

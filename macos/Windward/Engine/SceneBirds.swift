@@ -127,8 +127,10 @@ enum BirdSprite {
 
 /// Each scene's birds, worked out once per shape and pose and kept: heading to sixteenths of a turn, the wingbeat
 /// to eighths, and the flap, bank and tail to a few steps, so the shapes stay steady from frame to frame.
+/// They're kept for every scene alike (a new day's scene flies the same kinds of bird), only drawn on
+/// Engine.queue, and forgotten if ever there are a great many.
 final class BirdLooks {
-    private var seen: [String: [Int: [(Int, Int, BirdPart)]]] = [:]
+    private static var seen: [String: [Int: [(Int, Int, BirdPart)]]] = [:], count = 0
 
     func pixels(_ kind: String, heading: Double, beat: Double, flap: Double, bank: Double, fan: Double) -> [(Int, Int, BirdPart)] {
         let dir = Int((heading / (2 * .pi) * 16).rounded()) & 15
@@ -136,10 +138,11 @@ final class BirdLooks {
         let f = Int((max(0, min(1, flap)) * 2).rounded()), k = Int((max(-1, min(1, bank)) * 2).rounded()) + 2
         let n = Int((max(0, min(1, fan)) * 2).rounded())
         let key = ((((dir * 8 + b) * 3 + f) * 5 + k) * 3 + n)
-        if let p = seen[kind]?[key] { return p }
+        if let p = BirdLooks.seen[kind]?[key] { return p }
         let p = BirdSprite.pixels(BirdShape.of(kind), heading: Double(dir) * .pi / 8, beat: Double(b) / 8, flap: Double(f) / 2,
                                   bank: Double(k - 2) / 2, fan: Double(n) / 2)
-        seen[kind, default: [:]][key] = p
+        if BirdLooks.count >= 8000 { BirdLooks.seen = [:]; BirdLooks.count = 0 }
+        BirdLooks.seen[kind, default: [:]][key] = p; BirdLooks.count += 1
         return p
     }
 }

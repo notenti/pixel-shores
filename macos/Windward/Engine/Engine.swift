@@ -117,14 +117,30 @@ final class Engine: @unchecked Sendable {
     private static let timeFormat: DateFormatter = {
         let f = DateFormatter(); f.dateStyle = .none; f.timeStyle = .short; return f
     }()
+    /// Every frame names a time (the sunset, for the menu), so each minute's text is kept once made. They're
+    /// made afresh each hour (the day, and with it a change of clocks, may have turned) and whenever the
+    /// user's region or clock settings change.
+    private static var clockTexts: [Int: String] = [:], clockTextsHour = -1.0
+    private static let localeWatch: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: nil) { _ in Engine.queue.async { Engine.clockTexts = [:] } }
     private static func clockText(_ h: Double) -> String {
+        _ = localeWatch
         let minutes = Int((Num.mod(h, 24) * 60).rounded(.down))
-        return timeFormat.string(from: Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(minutes * 60)))
+        let hourNow = (Date().timeIntervalSince1970 / 3600).rounded(.down)
+        if hourNow != clockTextsHour { clockTexts = [:]; clockTextsHour = hourNow }
+        if let t = clockTexts[minutes] { return t }
+        let t = timeFormat.string(from: Calendar.current.startOfDay(for: Date()).addingTimeInterval(Double(minutes * 60)))
+        clockTexts[minutes] = t
+        return t
     }
     /// The time of day the light is nearest, by name ("Golden hour").
+    private static var lightNames: [String: String] = [:]
     private static func lightName(_ i: LiveInfo) -> String {
         let k = i.f < 0.5 ? i.from : i.to
-        return EngineData.tods[k]["name"].str ?? k.capitalized
+        if let n = lightNames[k] { return n }
+        let n = EngineData.tods[k]["name"].str ?? k.capitalized
+        lightNames[k] = n
+        return n
     }
 
     private func hudText(_ i: LiveInfo) -> String {
@@ -152,6 +168,7 @@ final class Engine: @unchecked Sendable {
     private var statics: [Int: MTLBuffer] = [:]
     private var keys: [Int: String] = [:]
     private var lastCommand: MTLCommandBuffer?
+    private var lastSnapshotLook = -1e9
     /// For profiling: the last frame's CPU time and its GPU time, in milliseconds.
     private(set) var lastCPUMs = 0.0, lastGPUMs = 0.0
 
@@ -244,7 +261,10 @@ final class Engine: @unchecked Sendable {
         enc.dispatchThreads(MTLSize(width: w, height: h, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         enc.endEncoding()
         // `defaults write app.windward.wallpaper debugSnapshot /path/to.png` saves the next frame as drawn
-        if let path = UserDefaults.standard.string(forKey: "debugSnapshot"),
+        // (looked for once a second: reading the defaults every frame costs more than the rest of this)
+        var snapshot: String? = nil
+        if t0 - lastSnapshotLook >= 1 || t0 < lastSnapshotLook { lastSnapshotLook = t0; snapshot = UserDefaults.standard.string(forKey: "debugSnapshot") }
+        if let path = snapshot,
            let copy = sh.device.makeBuffer(length: w * h * 4, options: .storageModeShared), let blit = cb.makeBlitCommandEncoder() {
             UserDefaults.standard.removeObject(forKey: "debugSnapshot")
             blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: w, height: h, depth: 1),
