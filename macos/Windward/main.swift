@@ -45,30 +45,27 @@ enum Preview { case none, highlights }
 struct Settings {
     private static let d = UserDefaults.standard
     static var coast: String { get { d.string(forKey: "coast") ?? "auto" } set { d.set(newValue, forKey: "coast") } }
-    /// "daily" for a new beach every day, otherwise a fixed number
-    static var seed: String { get { d.string(forKey: "seed") ?? "daily" } set { d.set(newValue, forKey: "seed") } }
     static var weather: String { get { d.string(forKey: "weather") ?? "auto" } set { d.set(newValue, forKey: "weather") } }
     static var scale: Int { get { d.object(forKey: "scale") as? Int ?? 4 } set { d.set(newValue, forKey: "scale") } }
     static var fps: Int { get { d.object(forKey: "fps") as? Int ?? 10 } set { d.set(newValue, forKey: "fps") } }
     /// what to do on battery power: "slow", "pause" or "full"
     static var battery: String { get { d.string(forKey: "battery") ?? "full" } set { d.set(newValue, forKey: "battery") } }
     static var hud: Bool { get { d.bool(forKey: "hud") } set { d.set(newValue, forKey: "hud") } }
-    /// the coast and seed before the last change of beach, for "Go back to the previous beach"
-    static var previous: (coast: String, seed: String)? {
-        get { d.string(forKey: "previousCoast").flatMap { c in d.string(forKey: "previousSeed").map { (c, $0) } } }
-        set { d.set(newValue?.coast, forKey: "previousCoast"); d.set(newValue?.seed, forKey: "previousSeed") }
-    }
     /// whether the first-launch welcome has been shown
     static var welcomed: Bool { get { d.bool(forKey: "welcomed") } set { d.set(newValue, forKey: "welcomed") } }
-    /// Older versions saved the previews as settings, so they came back after a restart. They aren't any more.
-    static func forgetOldPreviews() { d.removeObject(forKey: "fastForward"); d.removeObject(forKey: "reel") }
+    /// Older versions saved the previews as settings, so they came back after a restart, and could hold a
+    /// beach's contents fixed or shuffled. Every beach now takes the day's seed, so those keys go.
+    static func forgetOldSettings() {
+        for k in ["fastForward", "reel", "seed", "previousCoast", "previousSeed"] { d.removeObject(forKey: k) }
+    }
     /// hidden, for looking at one time of day: `defaults write app.windward.wallpaper hour -float 17.2` holds
     /// the light at that hour (relaunch to apply); `defaults delete app.windward.wallpaper hour` goes back to the clock
     static var hour: Double? { (d.object(forKey: "hour") as? NSNumber)?.doubleValue }
 
     /// What the engine needs to know (see Engine.set). The size comes from each display.
     static func engineSettings(preview: Preview) -> [String: Any] {
-        ["coast": coast, "seed": seed, "weather": weather, "reel": preview == .highlights,
+        // every beach is laid out afresh each day, the same all day whichever beach you visit
+        ["coast": coast, "seed": "daily", "weather": weather, "reel": preview == .highlights,
          "hour": hour.map { NSNumber(value: $0) } ?? NSNull()]
     }
 }
@@ -390,7 +387,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var settingsWindow = SettingsWindowController(changed: { [weak self] in self?.applySettings() })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Settings.forgetOldPreviews()
+        Settings.forgetOldSettings()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let menu = NSMenu()
         menu.delegate = self
@@ -548,7 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        // items say for themselves whether they're enabled ("Go back" needs a beach to go back to)
+        // items say for themselves whether they're enabled
         menu.autoenablesItems = false
 
         // what's on the desktop now, and anything that stops it running as chosen
@@ -558,26 +555,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let note = runState().note { menu.addItem(label(note)) }
         menu.addItem(.separator())
 
-        // the beach: which coast, and whether it changes each morning or stays
+        // the beach: which coast (each one is laid out afresh every morning), or a jump to another one
         menu.addItem(header("Beach"))
         let coast = NSMenu()
-        coast.addItem(coastItem("Any beach", "A different one of the \(COASTS.count)", symbol: "shuffle", id: "auto"))
+        coast.addItem(coastItem("Any beach", "A different one of the \(COASTS.count) each day", symbol: "shuffle", id: "auto"))
         coast.addItem(.separator())
         for c in COASTS { coast.addItem(coastItem(c.name, c.place, id: c.id)) }
         let coastTop = submenu("Coast", coast)
         coastTop.image = NSImage(systemSymbolName: "water.waves", accessibilityDescription: nil)
         menu.addItem(coastTop)
-        let daily = item("New beach every day", #selector(setDaily(_:)), true, Settings.seed == "daily")
-        let keep = item("Keep this beach", #selector(setDaily(_:)), false, Settings.seed != "daily")
-        menu.addItem(daily)
-        menu.addItem(keep)
-        let shuffle = item("Shuffle to a new beach", #selector(shuffle(_:)), nil, false)
+        let shuffle = item("Shuffle to another beach", #selector(shuffle(_:)), nil, false)
         shuffle.image = NSImage(systemSymbolName: "shuffle", accessibilityDescription: nil)
         menu.addItem(shuffle)
-        let back = item("Go back to the previous beach", #selector(goBack(_:)), nil, false)
-        back.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
-        back.isEnabled = Settings.previous != nil
-        menu.addItem(back)
 
         let weather = NSMenu()
         for w in WEATHERS { weather.addItem(item(w.name, #selector(pickWeather(_:)), w.id, Settings.weather == w.id)) }
@@ -660,35 +649,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return i
     }
 
-    private static func todaySeed() -> String {
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        let year: Int = c.year ?? 2026
-        let month: Int = c.month ?? 1
-        let day: Int = c.day ?? 1
-        return String(year * 10000 + month * 100 + day)
-    }
-
-    /// Change the beach, remembering the one before so it can be brought back.
-    private func moveTo(coast: String, seed: String) {
-        guard coast != Settings.coast || seed != Settings.seed else { return }
-        Settings.previous = (Settings.coast, Settings.seed)
-        Settings.coast = coast; Settings.seed = seed
+    private func moveTo(coast: String) {
+        guard coast != Settings.coast else { return }
+        Settings.coast = coast
         applySettings()
     }
 
-    @objc private func pickCoast(_ s: NSMenuItem) { moveTo(coast: s.representedObject as? String ?? "auto", seed: Settings.seed) }
-    /// A one-off beach: it stays until you shuffle again or turn "New beach every day" back on.
-    @objc private func shuffle(_ s: NSMenuItem) { moveTo(coast: Settings.coast, seed: String(Int.random(in: 1...999_999))) }
-    @objc private func goBack(_ s: NSMenuItem) {
-        guard let p = Settings.previous else { return }
-        moveTo(coast: p.coast, seed: p.seed)
-    }
-    /// "New beach every day" or "Keep this beach" (today's, so nothing on the desktop changes).
-    @objc private func setDaily(_ s: NSMenuItem) {
-        let daily = s.representedObject as? Bool ?? true
-        guard daily != (Settings.seed == "daily") else { return }
-        Settings.seed = daily ? "daily" : Self.todaySeed()
-        applySettings()
+    @objc private func pickCoast(_ s: NSMenuItem) { moveTo(coast: s.representedObject as? String ?? "auto") }
+    /// Another of the coasts, never the one showing (today's pick, when the coast is "Any beach").
+    /// It stays until you pick again; "Any beach" goes back to a different one each day.
+    @objc private func shuffle(_ s: NSMenuItem) {
+        let showing = EngineData.resolve(Settings.coast, Daylight.dayKey(Date()))
+        guard let next = COASTS.map(\.id).filter({ $0 != showing }).randomElement() else { return }
+        moveTo(coast: next)
     }
     @objc private func pickWeather(_ s: NSMenuItem) { Settings.weather = s.representedObject as? String ?? "auto"; applySettings() }
     @objc private func toggleHUD(_ s: NSMenuItem) { Settings.hud.toggle(); applySettings() }
