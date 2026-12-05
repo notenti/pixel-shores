@@ -8,7 +8,7 @@
 
 ![Thirteen Hawaiian beaches drawn from their real OpenStreetMap layouts](docs/hawaii.png)
 
-Windward draws a seaside from above, one pixel at a time, and keeps it alive on your desktop. The tide comes in, boats head out at dawn, the beach fills up by lunch, fog burns off, lights come on at dusk, and some Friday nights there are fireworks. Every beach is a real one: thirteen on Oʻahu and Maui, drawn from their OpenStreetMap layouts, with a different one every day if you like.
+Windward draws a seaside from above, one pixel at a time, and keeps it alive on your desktop. The tide comes in, boats head out at dawn, the beach fills up by lunch, fog burns off, lights come on at dusk, and some Friday nights there are fireworks. Every beach is a real one: thirteen on Oʻahu and Maui, drawn from their OpenStreetMap layouts, with a different one every day if you like. Each beach gets new crowds, boats and props every morning, and keeps them all day.
 
 ## At a glance
 
@@ -57,9 +57,8 @@ The first time a shore is on your desktop, a note points at the water-waves icon
 
 | | |
 |---|---|
-| **Coast** | any of the thirteen beaches, each with a picture, or any beach |
-| **New beach every day** or **Keep this beach** | a new beach each morning, or keep the one that's showing |
-| **Shuffle**, **Go back** | another beach now, or the one before |
+| **Coast** | any of the thirteen beaches, each with a picture, or any beach (a different one each day) |
+| **Shuffle to another beach** | a different one of the beaches now |
 | **Weather** | suits the coast, or pin clear, clouds, morning fog, overcast, showers or storm |
 | **Play the day's happenings** | one day's happenings, the quiet stretches between them skipped |
 | **Show conditions on the desktop** | the beach, light, weather, sunrise and sunset, crowd and tide in a corner of the desktop (and the scene's clock while a day plays) |
