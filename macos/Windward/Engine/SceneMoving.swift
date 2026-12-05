@@ -16,7 +16,17 @@ struct Tortoise { var x, y, vx, ph: Double }
 struct Crab { var x, off, ph: Double; var c: RGB }
 struct Swimmer { var x, y, ph: Double; var hair, skin: RGB; var board: RGB?; var vis: Double }
 struct Snorkeler { var x, y, ph, drift: Double; var suit, skin: RGB; var vis: Double }
-struct Surfer { var x0, ph: Double; var board, suit, skin, hair: RGB; var ride: Bool; var speed, vis: Double }
+struct Surfer {
+    var x0, ph: Double; var board, suit, skin, hair: RGB; var ride: Bool; var speed, vis: Double
+    /// waiting for a wave: how far out from the shore their spot in the line-up is (whole pixels; see Lineup)
+    var lineup = 0.0
+}
+/// the black wetsuit most surfers wear (in cold water: see drawSurfer)
+let WETSUIT = RGB(24, 26, 32)
+extension Surfer {
+    /// about a third ride a longboard (fixed by where they start, so it stays theirs)
+    var long: Bool { Noise.hash2(x0.rounded(.down), (ph * 10).rounded(.down), 11) < 0.3 }
+}
 struct Walker { var path: Bool; var x0, vx, y, off: Double; var shirt, skin, hair: RGB; var dog: RGB?; var vis: Double; var course = -1 }
 struct Car { var lane: Int; var s0, v: Double; var c: RGB; var vis: Double }
 struct Stroller { var way: Int; var s0, v: Double; var shirt, skin, hair: RGB; var vis: Double }
@@ -316,18 +326,22 @@ extension Scene {
         // surfers: riders share the break (see below); the rest wait for a wave just beyond it, each in a spot of their own
         var riders: [Int] = []
         for _ in 0..<cnt(Pe["surfers"].num ?? 0) {
-            let x0 = R() * Wd, ph = R() * 30, board = pick(CLOTH), suit = R() < 0.7 ? RGB(24, 26, 32) : pick(CLOTH)
+            let x0 = R() * Wd, ph = R() * 30, board = pick(CLOTH), suit = R() < 0.7 ? WETSUIT : pick(CLOTH)
             let skin = pick(SKIN), hair = pick(HAIR), ride = R() < 0.55, speed = range(6, 11) * (R() < 0.5 ? -1 : 1), vis = R()
             if ride { riders.append(surfers.count); surfers.append(Surfer(x0: x0, ph: ph, board: board, suit: suit, skin: skin, hair: hair, ride: true, speed: speed, vis: vis)); continue }
-            var spot: Double? = nil
-            for k in 0..<40 where spot == nil {
-                let x = k == 0 ? x0 : R() * Wd, base = shoreAt(x) - sz - 8
-                var lo = 0.0, hi = 0.0
-                for j in -7...7 { let dl = shoreAt(x + Double(j)) - shoreAt(x); lo = min(lo, dl); hi = max(hi, dl) }
-                let b = Box(x0: x - 8.5, y0: base + lo - 4.5, x1: x + 8.5, y1: base + hi + 9.5)
-                if sea.free(b.grown(GAP)) { sea.mark(b); spot = x }
+            // a spot just beyond the break where all the water they drift, turn and paddle about in is clear (of the
+            // surf the riders use, above all): further out if need be, where the shore runs slantwise to the waves
+            var placed: Surfer? = nil
+            sea.prepare()
+            for k in 0..<40 where placed == nil {
+                let x = (k == 0 ? x0 : R() * Wd).rounded(.down)
+                var sf = Surfer(x0: x, ph: ph, board: board, suit: suit, skin: skin, hair: hair, ride: false, speed: speed, vis: vis)
+                for out in [8.0, 11, 14, 18, 23] where placed == nil {
+                    sf.lineup = (sz + out).rounded(.up)
+                    if lineupFits(sea, sf) { lineupMark(sea, sf); placed = sf }
+                }
             }
-            if let x = spot { surfers.append(Surfer(x0: x, ph: ph, board: board, suit: suit, skin: skin, hair: hair, ride: false, speed: speed, vis: vis)) }
+            if let sf = placed { surfers.append(sf) }
         }
         // the waves peel one way, so everyone riding goes that way at one speed, spaced out along the break
         if let r0 = riders.first {

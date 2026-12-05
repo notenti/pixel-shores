@@ -563,6 +563,7 @@ final class Rescue: Happening {
     // (the scene stops drawing the swimmer a little before the guard takes them over: it draws its swimmers
     // before the happenings move on, so it only sees the change a frame later)
     override var swimmer: Int { phase == .out && !near(16) ? -1 : si }
+    override var troubled: Int { phase == .out ? si : -1 }
     override var takes: Bather? { Bather(kind: .swimmer, i: si) }
     /// the guard is nearly there
     private var close: Bool { near(15) }
@@ -631,7 +632,7 @@ final class Rescue: Happening {
         switch phase {
         case .out, .tow, .back:
             var f = legFigures(carry: { L in L.who == 0 ? RGB(242, 200, 64) : nil }, board: { L in L.who == 0 ? RGB(242, 200, 64) : nil })
-            if phase == .out && close { f.append(Figure(p: pathAt(run, run.L).p, who: 1, leg: -1, moving: true, alpha: 0.999, carry: nil)) }
+            if phase == .out && close { f.append(Figure(p: pathAt(run, run.L).p, who: 1, leg: -1, moving: false, alpha: 0.999, carry: nil, afloat: .swim(.tread))) }
             // the guard waits at the water's edge while they go back in
             if phase == .back { f.append(Figure(p: pathAt(home, home.L).p + P2(2, 0), who: 0, leg: -1, moving: false, alpha: 1, carry: RGB(242, 200, 64))) }
             return f
