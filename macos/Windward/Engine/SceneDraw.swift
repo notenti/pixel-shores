@@ -110,7 +110,7 @@ extension Scene {
     }
     /// the nose of waiting surfer i's board at time t, as drawn (they sit a pixel behind it)
     func surferAt(_ i: Int, _ t: Double) -> P2 {
-        let sf = surfers[i], x = sf.x0 + sin(t * 0.2 + sf.ph) * 6, d = surfZone + 8 + sin(t * 0.13 + sf.ph) * 4
+        let sf = surfers[i], x = sf.x0 + sin(t * 0.2 + sf.ph) * 6, d = sf.lineup + sin(t * 0.13 + sf.ph) * 4
         return P2(x, Double(shore[Int(Colour.clamp(Num.round(x), 0, Double(W) - 1))]) - d)
     }
 
@@ -448,18 +448,8 @@ extension Scene {
         func drawSwim(_ pose: SwimPose, _ x: Double, _ y: Double, _ h: Double, _ frame: Int, skin: RGB, hair: RGB, suit: RGB = WHITE, board: RGB = WHITE) {
             let cx = Num.round(x), cy = Num.round(y)
             for (dx, dy, p) in swimLooks.pixels(pose, heading: h, frame: frame) {
-                let X = cx + Double(dx), Y = cy + Double(dy)
-                switch p {
-                case .hair: plotW(X, Y, hair)
-                case .skin: plotW(X, Y, skin)
-                case .mask: plotW(X, Y, RGB(52, 120, 200))
-                case .tube: plotW(X, Y, RGB(250, 210, 40))
-                case .fin: plotW(X, Y, RGB(20, 22, 30), 0.85)
-                case .board: plotW(X, Y, board)
-                case .suit: plotW(X, Y, suit, 0.8)
-                case .wet: plotW(X, Y, skin, 0.5)
-                case .deep: plotW(X, Y, skin, 0.25)
-                }
+                let (c, a) = SwimSprite.colour(p, skin: skin, hair: hair, suit: suit, board: board)
+                plotW(cx + Double(dx), cy + Double(dy), c, a)
             }
         }
         for (ni, sn) in snorkelers.enumerated() where inSea(.snorkeler, ni, sn.vis) {
@@ -495,20 +485,10 @@ extension Scene {
             }
         }
         func drawSurfer(_ sf: Surfer, _ x: Double, _ y: Double, _ h: Double, _ pose: SurferPose, _ frame: Int, _ lean: Double) {
-            // boards are mostly white or pale, so whoever's on one stands out against it
-            let cx = Num.round(x), cy = Num.round(y), deck = Colour.mix(sf.board, WHITE, 0.45), nose = Colour.mix(sf.board, WHITE, 0.75)
-            // in warm water hardly anyone wears a wetsuit: a rash vest in its place, the same one every time
-            let suit = site != nil && sf.suit == WETSUIT ? CLOTH[Int(Noise.hash2(sf.x0.rounded(.down), 3, 17) * Double(CLOTH.count)) % CLOTH.count] : sf.suit
+            let cx = Num.round(x), cy = Num.round(y), suit = surferSuit(sf)
             for (dx, dy, p) in surferLooks.pixels(long: sf.long, heading: h, pose: pose, frame: frame, lean: lean) {
-                let X = cx + Double(dx), Y = cy + Double(dy)
-                switch p {
-                case .board: plotW(X, Y, deck)
-                case .nose: plotW(X, Y, nose)
-                case .suit: plotW(X, Y, suit)
-                case .skin: plotW(X, Y, sf.skin)
-                case .hair: plotW(X, Y, sf.hair)
-                case .leg: plotW(X, Y, sf.skin, 0.5)    // under the water
-                }
+                let (c, a) = SurferSprite.colour(p, board: sf.board, suit: suit, skin: sf.skin, hair: sf.hair)
+                plotW(cx + Double(dx), cy + Double(dy), c, a)
             }
         }
         latchRiders(t, live.surfers)
@@ -542,14 +522,10 @@ extension Scene {
                 }
             } else {
                 // waiting beyond the break: sitting up facing the sea, and lying down to paddle when they move
-                let at = surferAt(fi, t), a1 = t * 0.2 + sf.ph, a2 = t * 0.13 + sf.ph
-                let vx = 1.2 * cos(a1), vy = -0.52 * cos(a2), sp = hypot(vx, vy)
-                let w = Colour.clamp((sp - 0.75) / 0.3, 0, 1), sea = -Double.pi / 2
-                let turn = Num.modP(atan2(vy, vx) - sea + .pi, 2 * .pi) - .pi
-                let h = sea + Colour.clamp(turn, -1, 1) * w + 0.12 * sin(t * 0.7 + sf.ph)
+                let at = surferAt(fi, t), pose = Lineup.pose(t * 0.2 + sf.ph, t * 0.13 + sf.ph, sin(t * 0.7 + sf.ph)), h = pose.h
                 let L = (sf.long ? SurferBoard.long : .short).len / 2, fx = cos(h), fy = sin(h)
                 let cx = at.x - fx * L, cy = at.y - fy * L
-                if w > 0.5 {
+                if pose.paddle {
                     let fr = Int((t * 4 + sf.ph).rounded(.down))
                     drawSurfer(sf, cx, cy, h, .paddle, fr, 1)
                     // a splash where each hand goes in, and a little wake off the tail

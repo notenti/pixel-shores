@@ -110,6 +110,9 @@ final class Scene {
     var riderOn: [Bool] = []
     var cars: [Car] = [], strollers: [Stroller] = [], kites: [Kite] = [], volley: Volley? = nil, birds: [Bird] = []
     let birdLooks = BirdLooks(), surferLooks = SurferLooks(), swimLooks = SwimLooks(), walkLooks = WalkLooks()
+    /// all the water a surfer waiting for a wave on a shortboard or a longboard can take (see Lineup)
+    lazy var lineupShort: [[(Int, Int)]] = Lineup.footprint(self.surferLooks, long: false)
+    lazy var lineupLong: [[(Int, Int)]] = Lineup.footprint(self.surferLooks, long: true)
     var poolSwimmers: [PoolSwimmer] = [], diver: P2? = nil, rockTorches: [P2] = []
     /// street lamps along the roads and the promenade, lit after dark
     var streetLamps: [P2] = []

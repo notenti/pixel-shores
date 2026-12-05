@@ -1178,7 +1178,12 @@ struct Figure { var p: P2; var who: Int; var leg: Int; var moving: Bool; var alp
     /// a furled umbrella over their shoulder
     var pole: RGB? = nil
     /// the way they face (radians, screen axes; nil: toward the bottom of the scene)
-    var dir: Double? = nil }
+    var dir: Double? = nil
+    /// how they're drawn in the water: swimming, or lying on a board paddling (nil: wading, head and shoulders out)
+    var afloat: Afloat? = nil }
+
+/// someone in the sea, as drawn: swimming (treading water, crawl, on a bodyboard, snorkelling) or paddling a board
+enum Afloat { case swim(SwimPose), paddle(SurferBoard) }
 
 /// A thing that happens: the director starts it, steps it along each frame and draws it, until it's over.
 class Happening {
@@ -1309,7 +1314,10 @@ class Happening {
             if L.seaStart > 0 { a = min(a, max(0, L.s) / L.seaStart) }
             // facing along their way, smoothed over a few pixels (the ways are routed pixel by pixel)
             let d = legAt(L, 2) - legAt(L, -2), dir: Double? = abs(d.x) + abs(d.y) > 0.1 ? atan2(d.y, d.x) : nil
-            out.append(Figure(p: legAt(L), who: L.who, leg: j, moving: L.moved, alpha: Colour.clamp(a, 0, 1), carry: carry(L), small: small(L), board: board(L), dir: dir))
+            // (out of their depth they swim, or paddle what they brought)
+            let bd = board(L)
+            out.append(Figure(p: legAt(L), who: L.who, leg: j, moving: L.moved, alpha: Colour.clamp(a, 0, 1), carry: carry(L), small: small(L), board: bd, dir: dir,
+                              afloat: bd != nil ? .paddle(.short) : .swim(.crawl)))
         }
         return out
     }
@@ -1325,6 +1333,24 @@ class Happening {
         for f in figs {
             let b = party[f.who], x = f.p.x, y = f.p.y
             if h.s.T[h.cell(f.p)] == 0 || f.alpha < 1 {
+                if let how = f.afloat {
+                    // swimming or paddling the way they're going, fading in as they get out of their depth
+                    let hd = f.dir ?? -.pi / 2, cx = Num.round(x), cy = Num.round(y)
+                    let fr = f.moving ? Int((t * 4 + Double(f.who) * 0.7 + seed).rounded(.down)) : 1
+                    switch how {
+                    case .swim(let pose):
+                        for (dx, dy, p) in h.s.swimLooks.pixels(f.moving ? pose : .tread, heading: f.moving ? hd : -.pi / 2, frame: fr) {
+                            let (c, a) = SwimSprite.colour(p, skin: b.skin, hair: b.hair, suit: b.shirt, board: f.board ?? Colour.WHITE)
+                            pen.plotW(cx + Double(dx), cy + Double(dy), c, a * f.alpha)
+                        }
+                    case .paddle(let shape):
+                        for (dx, dy, p) in h.s.surferLooks.pixels(board: shape, heading: hd, pose: .paddle, frame: fr, lean: 1) {
+                            let (c, a) = SurferSprite.colour(p, board: f.board ?? Colour.WHITE, suit: b.shirt, skin: b.skin, hair: b.hair)
+                            pen.plotW(cx + Double(dx), cy + Double(dy), c, a * f.alpha)
+                        }
+                    }
+                    continue
+                }
                 if let bd = f.board { for v in -2...2 { pen.plotW(x, y + Double(v), bd, f.alpha) } }
                 pen.plotW(x, y - 1, b.hair, f.alpha); pen.plotW(x, y, b.skin, (f.board != nil ? 0.9 : 0.35) * f.alpha)
                 if f.moving && Num.mod((t * 3 + Double(f.who)).rounded(.down), 2) != 0 { pen.plotW(x + 1, y, Colour.WHITE, 0.5 * f.alpha) }

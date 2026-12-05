@@ -632,7 +632,7 @@ final class Rescue: Happening {
         switch phase {
         case .out, .tow, .back:
             var f = legFigures(carry: { L in L.who == 0 ? RGB(242, 200, 64) : nil }, board: { L in L.who == 0 ? RGB(242, 200, 64) : nil })
-            if phase == .out && close { f.append(Figure(p: pathAt(run, run.L).p, who: 1, leg: -1, moving: true, alpha: 0.999, carry: nil)) }
+            if phase == .out && close { f.append(Figure(p: pathAt(run, run.L).p, who: 1, leg: -1, moving: false, alpha: 0.999, carry: nil, afloat: .swim(.tread))) }
             // the guard waits at the water's edge while they go back in
             if phase == .back { f.append(Figure(p: pathAt(home, home.L).p + P2(2, 0), who: 0, leg: -1, moving: false, alpha: 1, carry: RGB(242, 200, 64))) }
             return f

@@ -39,12 +39,20 @@ extension Happenings {
         case .surfer: return s.surferAt(b.i, t) + P2(0, 2)
         }
     }
+    /// how bather b swims out to their place or back in: as they are once they're there
+    func bathAfloat(_ b: Bather) -> Afloat {
+        switch b.kind {
+        case .swimmer: return s.swimmers[b.i].board != nil ? .swim(.board) : .swim(.crawl)
+        case .snorkeler: return .swim(.snorkel)
+        case .surfer: return .paddle(s.surfers[b.i].long ? .long : .short)
+        }
+    }
     /// what bather b looks like on the way, and the board they carry, if any
     func bathLook(_ b: Bather) -> (Beachgoer, RGB?) {
         switch b.kind {
         case .swimmer: let w = s.swimmers[b.i]; return (Beachgoer(hair: w.hair, skin: w.skin, shirt: w.skin), w.board)
         case .snorkeler: let w = s.snorkelers[b.i]; return (Beachgoer(hair: w.suit, skin: w.skin, shirt: w.suit), nil)
-        case .surfer: let w = s.surfers[b.i]; return (Beachgoer(hair: w.hair, skin: w.skin, shirt: w.suit), w.board)
+        case .surfer: let w = s.surfers[b.i]; return (Beachgoer(hair: w.hair, skin: w.skin, shirt: s.surferSuit(w)), w.board)
         }
     }
 
@@ -120,9 +128,12 @@ extension Happenings {
                 waterMask[i] = max(waterMask[i], v)
             } }
         }
-        for (i, sw) in s.swimmers.enumerated() where Bather(kind: .swimmer, i: i) != b && (bathShown(Bather(kind: .swimmer, i: i)) || hides(swimmer: i)) { disc(P2(sw.x, sw.y + 0.5), 5, 4) }
-        for (i, sn) in s.snorkelers.enumerated() where Bather(kind: .snorkeler, i: i) != b && bathShown(Bather(kind: .snorkeler, i: i)) { disc(P2(sn.x, sn.y + 2), 6 + Int(sn.drift * 8), 5) }
-        for (i, sf) in s.surfers.enumerated() where !sf.ride && Bather(kind: .surfer, i: i) != b && bathShown(Bather(kind: .surfer, i: i)) { disc(P2(sf.x0, s.surferAt(i, now.t).y + 3), 8, 7) }
+        // (each as far as they reach as drawn, arms, fins and board and all, and room for someone swimming past)
+        for (i, sw) in s.swimmers.enumerated() where Bather(kind: .swimmer, i: i) != b && (bathShown(Bather(kind: .swimmer, i: i)) || hides(swimmer: i)) {
+            if sw.board != nil { disc(P2(sw.x, sw.y + 1), 9, 7) } else { disc(P2(sw.x, sw.y + 0.5), 8, 6) }
+        }
+        for (i, sn) in s.snorkelers.enumerated() where Bather(kind: .snorkeler, i: i) != b && bathShown(Bather(kind: .snorkeler, i: i)) { disc(P2(sn.x, sn.y + 2), 9 + Int(abs(sn.drift) * 8), 7) }
+        for (i, sf) in s.surfers.enumerated() where !sf.ride && Bather(kind: .surfer, i: i) != b && bathShown(Bather(kind: .surfer, i: i)) { disc(P2(sf.x0, s.surferAt(i, now.t).y + 5), 17, 10) }
     }
 
     /// What it costs to go through a pixel on the way between the sand and someone's place in the sea: open
@@ -235,10 +246,12 @@ final class Dip: Happening {
         switch phase {
         case .walk:
             // carrying a board down the sand, lying on it once in the water
-            return legFigures(carry: { _ in self.board }, board: { _ in self.board })
+            let how = h.bathAfloat(b)
+            return legFigures(carry: { _ in self.board }, board: { _ in self.board }).map { var f = $0; f.afloat = how; return f }
         case .settle:
-            let u = LiveMath.smooth(0, 1.2, since), to = h.bathAt(b, h.now.t)
-            return [Figure(p: end + (to - end) * u, who: 0, leg: -1, moving: true, alpha: 1, carry: nil, board: board)]
+            let u = LiveMath.smooth(0, 1.2, since), to = h.bathAt(b, h.now.t), d = to - end
+            return [Figure(p: end + d * u, who: 0, leg: -1, moving: true, alpha: 1, carry: nil, board: board,
+                           dir: abs(d.x) + abs(d.y) > 0.1 ? atan2(d.y, d.x) : nil, afloat: h.bathAfloat(b))]
         case .done: return []
         }
     }

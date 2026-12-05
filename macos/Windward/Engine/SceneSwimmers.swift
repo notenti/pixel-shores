@@ -112,3 +112,20 @@ final class SwimLooks {
         return p
     }
 }
+
+extension SwimSprite {
+    /// what colour each part of a swimmer is, and how much of it shows (the parts under the water are faint)
+    static func colour(_ p: SwimPart, skin: RGB, hair: RGB, suit: RGB, board: RGB) -> (RGB, Double) {
+        switch p {
+        case .hair: return (hair, 1)
+        case .skin: return (skin, 1)
+        case .mask: return (RGB(52, 120, 200), 1)
+        case .tube: return (RGB(250, 210, 40), 1)
+        case .fin: return (RGB(20, 22, 30), 0.85)
+        case .board: return (board, 1)
+        case .suit: return (suit, 0.8)
+        case .wet: return (skin, 0.5)
+        case .deep: return (skin, 0.25)
+        }
+    }
+}
