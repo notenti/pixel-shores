@@ -235,7 +235,16 @@ final class LiveScene {
     }
 
     private static let TODS = EngineData.tods
-    private static func tod(_ k: String) -> (mul: RGB, add: RGB, glint: Double, glintC: RGB, amt: Double, sv: RGB, sheen: RGB, shMul: RGB, shAdd: RGB, rim: Double, warm: Double, warmC: RGB) {
+    typealias Tod = (mul: RGB, add: RGB, glint: Double, glintC: RGB, amt: Double, sv: RGB, sheen: RGB, shMul: RGB, shAdd: RGB, rim: Double, warm: Double, warmC: RGB)
+    /// read out of the data once for each time of day, not twice a frame
+    private static var tods: [String: Tod] = [:]
+    private static func tod(_ k: String) -> Tod {
+        if let t = tods[k] { return t }
+        let t = readTod(k)
+        tods[k] = t
+        return t
+    }
+    private static func readTod(_ k: String) -> Tod {
         let t = TODS[k]
         let sv = t["sv"].nums, sh = t["sheen"].nums
         return (t["mul"].rgb, t["add"].rgb, t["glint"].num ?? 0, t["glintC"].rgb, t["amt"].num ?? 0.3, RGB(sv[0], sv[1], 0),

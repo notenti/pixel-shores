@@ -52,16 +52,25 @@ final class Traffic {
 
     /// where someone at p on a loop is, and which way they face
     func pose(_ li: Int, _ p0: Double) -> (x: Double, y: Double, ux: Double, uy: Double) {
-        var k = 1
+        // the segment it's on: the first point at or past it along the loop, found by halving (the distances
+        // along a loop only ever grow) rather than by walking from the start, which is where nearly all of the
+        // time went for those looking ahead along long footpaths every frame
+        let l = loops[li], s = along(l, p0).s
+        var lo = 1, hi = l.cum.count - 1
+        while lo < hi { let m = (lo + hi) / 2; if l.cum[m] < s { lo = m + 1 } else { hi = m } }
+        var k = lo
         return pose(li, p0, &k)
+    }
+    /// how far along a loop's path p0 is, and whether it's on the way back (a loop that bounces runs out and back)
+    @inline(__always) private func along(_ l: Loop, _ p0: Double) -> (s: Double, back: Bool) {
+        let s = Num.modP(p0, l.Lc)
+        return l.bounce && s > l.L ? (2 * l.L - s, true) : (s, false)
     }
     /// where agent i is, and which way it faces
     func pose(of i: Int) -> (x: Double, y: Double, ux: Double, uy: Double) { pose(agents[i].loop, agents[i].p, &agents[i].seg) }
     /// the same, starting the search for its segment from k (and leaving k there, for the next one nearby)
     private func pose(_ li: Int, _ p0: Double, _ k: inout Int) -> (x: Double, y: Double, ux: Double, uy: Double) {
-        let l = loops[li]
-        var s = Num.modP(p0, l.Lc), back = false
-        if l.bounce && s > l.L { s = 2 * l.L - s; back = true }
+        let l = loops[li], (s, back) = along(l, p0)
         while k < l.cum.count - 1 && l.cum[k] < s { k += 1 }
         while k > 1 && l.cum[k - 1] > s { k -= 1 }
         let a = l.pts[k - 1], b = l.pts[k], sl0 = l.cum[k] - l.cum[k - 1], sl = sl0 == 0 ? 1 : sl0, f = (s - l.cum[k - 1]) / sl
